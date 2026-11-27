@@ -13,7 +13,7 @@
     "build": "npm run icons && tsc -p tsconfig.main.json && vite build",
     "package": "npm run build && electron-builder --win --dir",
     "package:cn": "npm run test && npm run build && node scripts/package-cn.mjs",
-    "test": "npm run typecheck && tsc -p tsconfig.main.json && node scripts/test-component.mjs && node scripts/audit-bots-config.mjs && node scripts/audit-config-discovery.mjs && node scripts/audit-ports-v3.mjs && node scripts/audit-webui-bot-binding.mjs && node scripts/audit-bot-endpoints.mjs && node scripts/audit-bot-metrics.mjs && node scripts/audit-component-source.mjs && node scripts/audit-terminal-debug.mjs && node scripts/audit-chat.mjs",
+    "test": "npm run typecheck && tsc -p tsconfig.main.json && node scripts/test-component.mjs && node scripts/audit-bots-config.mjs && node scripts/audit-config-discovery.mjs && node scripts/audit-ports-v3.mjs && node scripts/audit-webui-bot-binding.mjs && node scripts/audit-bot-endpoints.mjs && node scripts/audit-bot-metrics.mjs && node scripts/audit-component-source.mjs && node scripts/audit-terminal-debug.mjs && node scripts/audit-chat.mjs && node scripts/audit-p15-botconfig.mjs",
     "test:real": "node scripts/e2e-bot.mjs && node scripts/audit-bot-lifecycle.mjs && node scripts/audit-state-recovery.mjs"
   },
   "dependencies": {
