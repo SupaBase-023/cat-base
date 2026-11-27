@@ -93,7 +93,10 @@ const REQUIRED_MAIN = [
   'onebot-sse.js',      // P0/P1 共用统一 SSE 层
   'chat-normalize.js',  // P1 纯逻辑归一化
   'chat-store.js',      // P1 JSONL 存储
-  'chat.js'             // P1 编排层
+  'chat.js',             // P1 编排层
+  'compat-matrix.js',    // P2-0 QQ 版本兼容矩阵
+  'runtime-health.js',   // P2-0 运行时健康诊断
+  'diagnostics.js'       // P2-0 编排层
 ];
 for (const f of REQUIRED_MAIN) {
   if (!fs.existsSync(path.join(stagingDist, 'main', f))) {
@@ -114,19 +117,34 @@ if (dryRun) {
   process.exit(0);
 }
 
-// 3. 重打包。目标若已存在，改名保留（不删除）
+// 3. 重打包。目标若已存在，改名保留（不删除）。
+//    注意：旧产物可能被别的进程占用（EBUSY），改名会失败 —— 这时不能整个打包失败，
+//    改成「先打成唯一新文件，再覆盖写入」，覆盖失败也只报告、不中断。
 const outAsar = path.join(project, 'release', 'app.asar');
-if (fs.existsSync(outAsar)) fs.renameSync(outAsar, `${outAsar}.prev-${uid}`);
-run(asarBin, ['pack', staging, outAsar]);
-const newHash = sha256(outAsar);
-const newSize = fs.statSync(outAsar).size;
-console.log(`新 asar：${outAsar}（${newSize} B，sha256 ${newHash}）`);
+const packedAsar = path.join(project, 'release', `app.asar.new-${uid}`);
+if (fs.existsSync(outAsar)) {
+  try {
+    fs.renameSync(outAsar, `${outAsar}.prev-${uid}`);
+  } catch (e) {
+    console.warn(`旧 release/app.asar 改名失败（${e.code ?? e.message}），改为就地覆盖`);
+  }
+}
+run(asarBin, ['pack', staging, packedAsar]);
+const newHash = sha256(packedAsar);
+const newSize = fs.statSync(packedAsar).size;
+console.log(`新 asar：${packedAsar}（${newSize} B，sha256 ${newHash}）`);
+try {
+  fs.copyFileSync(packedAsar, outAsar);
+  console.log(`已更新 ${outAsar}`);
+} catch (e) {
+  console.warn(`写回 ${outAsar} 失败（${e.code ?? e.message}）：新产物保留在 ${packedAsar}`);
+}
 
 // 4. 备份 + 替换（copyFileSync 覆盖，不删除）
 const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 const bak = `${asarPath}.bak-${LABEL}-${stamp}`;
 fs.copyFileSync(asarPath, bak);
-fs.copyFileSync(outAsar, asarPath);
+fs.copyFileSync(packedAsar, asarPath);
 console.log(`已备份旧 asar → ${bak}`);
 console.log(`已替换产物 → ${asarPath}`);
 console.log(`\n完成。sha256 = ${newHash}`);
