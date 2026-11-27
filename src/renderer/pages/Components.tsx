@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
-  AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, InstanceView,
-  ManagedComponent, StatusSnapshot
+  AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, CompatOverview,
+  InstanceView, ManagedComponent, RuntimeHealth, StatusSnapshot
 } from '../../shared/types';
 import { Card, Chip, Dot, Icon, Modal, PageHead, fmtTime } from '../ui';
 
@@ -295,6 +295,10 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
   const [progress, setProgress] = useState<Record<string, ComponentProgress>>({});
   const [dialog, setDialog] = useState<ManagedComponent | null>(null);
   const [loading, setLoading] = useState(true);
+  /** P2-0：QQ 版本兼容矩阵 + 运行时体检 */
+  const [overview, setOverview] = useState<CompatOverview | null>(null);
+  const [health, setHealth] = useState<{ backend: string; data: RuntimeHealth } | null>(null);
+  const [checking, setChecking] = useState(false);
 
   const reload = useCallback((): void => {
     setLoading(true);
@@ -312,6 +316,29 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
   }, [api, instance?.shellDir]);
 
   useEffect(() => { reload(); }, [reload]);
+
+  /** 运行时目录变化时重算兼容矩阵（QQ 版本从目录里读，读不到就如实说读不到）。 */
+  useEffect(() => {
+    setHealth(null);
+    void api.compatOverview(root || undefined)
+      .then(setOverview)
+      .catch(() => setOverview(null));
+  }, [api, root]);
+
+  /** 对当前运行时目录做一次完整体检（注入件 / 依赖 / 接入点 / 端口）。 */
+  const runHealth = async (backend: string): Promise<void> => {
+    if (!root) { onToast('先选一个运行时目录', 'info'); return; }
+    setChecking(true);
+    try {
+      const data = await api.runtimeHealthAt(root, backend as 'napcat' | 'snowcat' | 'snowluma');
+      setHealth({ backend, data });
+      onToast(data.overall === 'ok' ? '体检通过：全部就绪' : data.summary, data.overall === 'ok' ? 'ok' : 'info');
+    } catch (e) {
+      onToast(`体检失败：${(e as Error).message}`, 'err');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   useEffect(() => {
     const off = api.onComponentProgress((p) => {
@@ -409,6 +436,73 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
           )}
           <span className="tiny faint">共 {items.filter((c) => c.installed).length}/{items.length} 项已就绪</span>
         </div>
+      </Card>
+
+      <Card className="comp-compat">
+        <div className="section-head" style={{ marginBottom: 10 }}>
+          <span className="section-bar" />
+          <span className="section-title">QQ 版本兼容矩阵 &amp; 运行时体检</span>
+          <span className="tiny faint" style={{ marginLeft: 'auto' }}>
+            {overview?.qq ? `检测到 QQ ${overview.qq.version}` : '未检测到 QQ 版本'}
+          </span>
+        </div>
+
+        {overview?.qq ? (
+          <div className="tiny faint" style={{ marginBottom: 8 }}>
+            版本读自 {overview.qq.source}
+            {overview.runtimeRoot ? ` · ${overview.runtimeRoot}` : ''}
+          </div>
+        ) : (
+          <div className="tiny faint" style={{ marginBottom: 8 }}>
+            这个运行时目录里没有读到 QQ 版本（找的是 versions/config.json 或 versions/&lt;版本&gt;/resources/app/package.json）。
+            注入式协议端必须配一份解包好的 QQ，否则 WebUI 起不来。
+          </div>
+        )}
+
+        <div className="compat-rows">
+          {overview?.rows.map((row) => (
+            <div key={row.backend} className="compat-row">
+              <span className="strong">{row.name}</span>
+              <Chip kind={row.verdict.level === 'ok' ? 'ok' : row.verdict.upstreamActive ? 'warn' : 'plain'}>
+                <Dot state={row.verdict.level === 'ok' ? 'ok' : row.verdict.upstreamActive ? 'warn' : 'idle'} />
+                {row.verdict.title}
+              </Chip>
+              <button
+                className="btn btn-sm btn-ghost"
+                disabled={checking || !root}
+                onClick={() => void runHealth(row.backend)}
+              >
+                {checking && health?.backend === row.backend ? '体检中…' : '体检'}
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {overview?.rows.some((r) => r.verdict.actions.length > 0) ? (
+          <div className="comp-note" style={{ marginTop: 10 }}>
+            {overview.rows.filter((r) => r.verdict.actions.length > 0).map((r) => (
+              <div key={r.backend} style={{ marginTop: 4 }}>
+                <strong>{r.name}</strong>：{r.verdict.actions.join('；')}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {health ? (
+          <div className="comp-note" style={{ marginTop: 10 }}>
+            <div className="strong" style={{ marginBottom: 6 }}>
+              体检结果（{health.backend}）：{health.data.summary}
+            </div>
+            {health.data.checks.map((c) => (
+              <div key={c.id} className="health-line">
+                <Dot state={c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : c.status === 'err' ? 'err' : 'idle'} />
+                <span className="strong" style={{ minWidth: 120 }}>{c.label}</span>
+                <span className="tiny">{c.detail}</span>
+                {c.action ? <div className="tiny faint" style={{ marginLeft: 20 }}>→ {c.action}</div> : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </Card>
 
       <div className="section" style={{ marginTop: 14 }}>

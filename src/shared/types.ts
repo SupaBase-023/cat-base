@@ -263,6 +263,70 @@ export interface DiscoveryProgressPayload {
   total: number;
 }
 
+/* ============ 运行时体检 + QQ 版本兼容矩阵（P2-0） ============ */
+
+/** 协议端 id：NapCat / SnowCat / SnowLuma */
+export type BackendId = 'napcat' | 'snowcat' | 'snowluma';
+
+export interface QQVersionInfo {
+  /** 形如 9.9.37-54395 */
+  version: string;
+  /** 版本号是怎么读到的（界面如实显示来源） */
+  source: string;
+  buildId?: string;
+}
+
+export type CompatLevel = 'ok' | 'tooOld' | 'tooNew' | 'unsupported' | 'stopped' | 'noQQ' | 'unknown';
+
+export interface CompatVerdict {
+  backend: BackendId;
+  level: CompatLevel;
+  /** 一句话结论 */
+  title: string;
+  /** 展开说明 */
+  detail: string;
+  /** 用户可以做什么 */
+  actions: string[];
+  /** 该运行端是否还有公开的二进制来源 */
+  upstreamActive: boolean;
+}
+
+export interface CompatMatrixRow {
+  backend: BackendId;
+  name: string;
+  verdict: CompatVerdict;
+}
+
+export interface CompatOverview {
+  /** 检测到的 QQ 版本；没有则 null */
+  qq: QQVersionInfo | null;
+  /** 运行时目录（检测 QQ 版本用的那个） */
+  runtimeRoot: string;
+  rows: CompatMatrixRow[];
+}
+
+export type HealthCheckStatus = 'ok' | 'warn' | 'err' | 'skip';
+
+export interface HealthCheck {
+  id: string;
+  label: string;
+  status: HealthCheckStatus;
+  /** 证据（读到了什么 / 缺什么） */
+  detail: string;
+  /** 用户该做什么 */
+  action?: string;
+}
+
+export interface RuntimeHealth {
+  backend: BackendId;
+  runtimeRoot: string;
+  qq: QQVersionInfo | null;
+  compat: CompatVerdict;
+  checks: HealthCheck[];
+  overall: 'ok' | 'warn' | 'err';
+  summary: string;
+}
+
 /* ============================ preload API ============================ */
 
 export interface ShellApi {
@@ -374,6 +438,14 @@ export interface ShellApi {
   /** 只读：内核当前已登录的 QQ（拿到才算，失败给 reason），供配置页回填并锁定 */
   botLoginInfo(id: string): Promise<{ ok: boolean; uin?: string; nick?: string; reason?: string }>;
   botSetQuickLogin(id: string, uin: string): Promise<{ ok: boolean; reason?: string }>;
+
+  /* ---------------- 运行时体检 + QQ 版本兼容矩阵（P2-0） ---------------- */
+  /** 对某只 Bot 的运行时做一次完整体检（版本 / 注入件 / 依赖 / 接入点 / 端口） */
+  runtimeHealth(botId: string): Promise<RuntimeHealth>;
+  /** 兼容矩阵总览：给定运行时目录，返回检测到的 QQ 版本与各运行端的兼容结论 */
+  compatOverview(runtimeRoot?: string): Promise<CompatOverview>;
+  /** 对指定运行时目录做体检（组件页用，不依赖 Bot 档案） */
+  runtimeHealthAt(root: string, backend: BackendId): Promise<RuntimeHealth>;
 
   /* ---------------- OneBot 11 接入点（读 / 增 / 改 / 删 / 启停） ---------------- */
   /** 读 `<runtimeRoot>/config/onebot11_<uin>.json` 的 network（含只读的 mcpServers / plugins） */

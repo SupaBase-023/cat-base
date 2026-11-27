@@ -27,7 +27,7 @@ export const SAMPLE_MS = 3000;
 /** 折线保留点数：20 × 3s = 60s */
 export const HISTORY_POINTS = 20;
 /** PowerShell 冷启动实测 700~880ms，给足 12s 以免慢机器上误判成失败 */
-const PROBE_TIMEOUT_MS = 12000;
+const PROBE_TIMEOUT_MS = 45000;
 
 interface ProbeRow {
   pid: number;
@@ -55,14 +55,24 @@ let lastError: string | null = null;
 let lastSampleAt = 0;
 
 /**
- * 取一次全量进程表。
+ * 取一次全量进程表（只取 pid / ppid）。
  * 返回 null = 探测失败（未知）；返回数组 = 探测成功（可能不含任何目标进程）。
  * 二者必须区分：把超时当「0%」就是编数。
+ *
+ * 为什么分两步（2026-11-28 改）
+ * ----------------------------
+ * 原来一条命令取 ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime。
+ * 那两个时间计数器要走内核性能计数器，进程一多（实测 380+）就可能把 WMI 卡住，
+ * 整条查询挂死到超时 —— 表现是「监控面板一直显示采样失败」，而机器其实没问题。
+ * 现在拆成：
+ *   1) CIM 只取 pid/ppid（便宜，4~5s）；
+ *   2) 内存与 CPU 时间只对「要用的那几棵进程树」用 Get-Process -Id 定点取。
+ * 两步都比原来快，也不再碰那个会卡死的属性。
  */
 async function probeProcesses(): Promise<ProbeRow[] | null> {
   const script = [
-    'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime',
-    '| ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$($_.WorkingSetSize),$($_.KernelModeTime),$($_.UserModeTime)" }'
+    'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId',
+    '| ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }'
   ].join(' ');
   try {
     const { stdout } = await execFileAsync(
@@ -75,20 +85,57 @@ async function probeProcesses(): Promise<ProbeRow[] | null> {
       const line = raw.trim();
       if (!line) continue;
       const parts = line.split(',');
-      if (parts.length !== 5) continue;
+      if (parts.length !== 2) continue;
       const pid = Number(parts[0]);
       const ppid = Number(parts[1]);
       if (!Number.isInteger(pid) || pid <= 0) continue;
-      const ws = Number(parts[2]);
-      const ticks = Number(parts[3]) + Number(parts[4]);
       rows.push({
         pid,
         ppid: Number.isInteger(ppid) && ppid > 0 ? ppid : 0,
+        ws: 0,
+        ticks: 0
+      });
+    }
+    return rows;
+  } catch (e) {
+    lastError = `进程采样失败：${(e as Error).message.slice(0, 140)}`;
+    return null;
+  }
+}
+
+/**
+ * 定点取若干进程的内存与 CPU 时间（只查这几个 pid，不做全量枚举）。
+ * 返回 null = 取不到（调用方按「拿不到」处理，不编数）。
+ */
+async function probeUsage(pids: number[]): Promise<Map<number, { ws: number; ticks: number }> | null> {
+  const unique = Array.from(new Set(pids.filter((p) => Number.isInteger(p) && p > 0)));
+  if (unique.length === 0) return new Map();
+  const script = [
+    `Get-Process -Id ${unique.join(',')} -ErrorAction SilentlyContinue`,
+    '| ForEach-Object { "$($_.Id),$($_.WorkingSet64),$($_.TotalProcessorTime.Ticks)" }'
+  ].join(' ');
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
+      { timeout: PROBE_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true }
+    );
+    const out = new Map<number, { ws: number; ticks: number }>();
+    for (const raw of stdout.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const parts = line.split(',');
+      if (parts.length !== 3) continue;
+      const pid = Number(parts[0]);
+      if (!Number.isInteger(pid) || pid <= 0) continue;
+      const ws = Number(parts[1]);
+      const ticks = Number(parts[2]);
+      out.set(pid, {
         ws: Number.isFinite(ws) && ws > 0 ? ws : 0,
         ticks: Number.isFinite(ticks) && ticks > 0 ? ticks : 0
       });
     }
-    return rows;
+    return out;
   } catch (e) {
     lastError = `进程采样失败：${(e as Error).message.slice(0, 140)}`;
     return null;
@@ -175,6 +222,28 @@ async function sampleOnce(): Promise<void> {
     }
 
     lastError = null;
+    // 第二步：只对「要用的那几棵进程树」定点取内存与 CPU 时间（不做全量枚举）
+    const wantedPids: number[] = [];
+    for (const bot of active) {
+      const rootPid = botPid(bot.id);
+      if (!rootPid) continue;
+      for (const r of treeOf(rows, rootPid)) wantedPids.push(r.pid);
+    }
+    const usage = await probeUsage(wantedPids);
+    if (usage === null) {
+      for (const bot of active) {
+        store.set(bot.id, degradeFrame(store.get(bot.id)?.series ?? [], lastError ?? '进程采样失败：拿不到进程占用数据', now));
+      }
+      logWarn(lastError ?? '进程采样失败');
+      lastSampleAt = now;
+      return;
+    }
+    for (const row of rows) {
+      const u = usage.get(row.pid);
+      if (!u) continue;
+      row.ws = u.ws;
+      row.ticks = u.ticks;
+    }
     for (const bot of active) {
       const rootPid = botPid(bot.id);
       const tree = rootPid ? treeOf(rows, rootPid) : [];

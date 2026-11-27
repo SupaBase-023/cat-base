@@ -80,10 +80,24 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 
 | 节点 | 内容 | 状态 |
 |---|---|---|
-| **P2-0** | **组件安装 + QQ 版本兼容矩阵**（SnowCat/SnowLuma 自动源、QQ 版本锁定与兼容表、一键解包部署、启动健康检查） | ⬜ 待做 |
+| **P2-0** | **组件安装 + QQ 版本兼容矩阵**（SnowCat/SnowLuma 自动源、QQ 版本锁定与兼容表、一键解包部署、启动健康检查） | 🔄 进行中：兼容矩阵 + 运行时健康诊断已落地（`docs/P2.0-组件安装与版本兼容矩阵.md`）；自动下载源待做（三个上游均无 GitHub Release） |
 | P2-1 | 应用端框架实例管理 + 一键对接 | ⬜ 待做 |
 | P2-2 | 原生截图（desktopCapturer + 区域标注 + 长截图） | ⬜ 待做 |
 | P2-3 | 应用内更新 | ⬜ 待做 |
+
+#### P2-0 子节点清单
+
+- [x] P2-0-1 兼容矩阵数据层 `src/main/compat-matrix.ts`（QQ 版本探测 + 三档判定 + 可执行动作）
+- [x] P2-0-2 运行时健康诊断 `src/main/runtime-health.ts`（10 项检查，含依赖自解析与真实端口探测）
+- [x] P2-0-3 编排层 + IPC/契约（`diagnostics.ts`、`types.ts`、`ipc.ts`、`preload/index.ts`）
+- [x] P2-0-4 组件页 UI（兼容矩阵卡片 + 体检结果展开）
+- [x] P2-0-5 审计 `scripts/audit-p20-compat.mjs`（A~H 段，含真机体检段）+ 接入 `npm test`
+- [ ] P2-0-6 一键补齐 HTTP action / SSE 接入点（**让 P1 聊天工作台在真机上可用**）
+- [ ] P2-0-7 SnowCat 源码包源（从 GitHub zipball 提取 `release-tools/build/*`）
+- [ ] P2-0-8 QQ 便携化一键脚本（解包官方安装包 → `SnowCat.<版本>.Shell`）
+
+> 真机已确认的问题：`onebot11_2129440169.json` 里**没有 HTTP action 接入点**（聊天工作台与调试台不可用）、
+> **没有 SSE 接入点**（实时消息收不到）——P2-0-6 就是修这个。
 
 ---
 

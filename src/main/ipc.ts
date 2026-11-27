@@ -33,6 +33,7 @@ import { describeFrameworks } from './frameworks';
 import {
   deleteBotEndpoint, endpointCounts, readBotEndpoints, saveBotEndpoint, toggleBotEndpoint
 } from './bot-endpoints';
+import { compatOverviewFor, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
 import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
@@ -337,6 +338,12 @@ export function registerIpc(): void {
   ipcMain.handle('bots:quickLogin', (_e, id: string) => botQuickLoginList(id));
   ipcMain.handle('bots:loginInfo', (_e, id: string) => botLoginInfo(id));
   ipcMain.handle('bots:setQuickLogin', (_e, id: string, uin: string) => botSetQuickLogin(id, uin));
+
+  /* --------------------- 运行时体检 + QQ 版本兼容矩阵（P2-0） --------------------- */
+  ipcMain.handle('diagnostics:runtimeHealth', (_e, id: string) => runtimeHealthForBot(id));
+  ipcMain.handle('diagnostics:runtimeHealthAt', (_e, root: string, backend: string) =>
+    runtimeHealthAt(String(root ?? ''), (backend === 'snowcat' || backend === 'snowluma' ? backend : 'napcat') as 'napcat' | 'snowcat' | 'snowluma'));
+  ipcMain.handle('diagnostics:compatOverview', (_e, runtimeRoot?: string) => compatOverviewFor(runtimeRoot));
 
   /* --------------------- OneBot 11 接入点（B1：真实配置文件） --------------------- */
   // 唯一操作对象：<runtimeRoot>/config/onebot11_<uin>.json 的 network 段。

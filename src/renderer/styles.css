@@ -1039,3 +1039,11 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
   .ep-switch-grid { grid-template-columns: 1fr; }
   .tool-menu-pop { right: auto; left: 0; }
 }
+
+/* ---- P2-0：QQ 版本兼容矩阵 + 运行时体检（组件页） ---- */
+.comp-compat { padding: 14px 17px; margin-top: 14px; }
+.compat-rows { display: flex; flex-direction: column; gap: 7px; }
+.compat-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.compat-row .strong { min-width: 84px; font-size: 13px; }
+.health-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
+.health-line .strong { font-size: 12px; }
