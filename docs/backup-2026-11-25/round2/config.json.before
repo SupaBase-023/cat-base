@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "settings": {
+    "autoStart": false,
+    "closeAction": "tray",
+    "notificationsEnabled": true,
+    "credentialKey": "",
+    "theme": "dark",
+    "lastRoute": "/",
+    "activeView": "console",
+    "searchRoots": [],
+    "portStartHint": 6099,
+    "windowBounds": {
+      "console": {
+        "x": 2055,
+        "y": 52,
+        "width": 1049,
+        "height": 681
+      },
+      "webui": {
+        "x": 424,
+        "y": 176,
+        "width": 1200,
+        "height": 800
+      }
+    }
+  },
+  "instances": [
+    {
+      "id": "builtin-snowcat-01",
+      "name": "SnowCat-QQ",
+      "launchType": "onekey",
+      "qqPath": "Q:\\机器人\\bot\\SnowCat.Portable\\SnowCat.9.9.37-54395.Shell\\QQ.exe",
+      "shellDir": "Q:\\机器人\\bot\\SnowCat.Portable\\SnowCat.9.9.37-54395.Shell",
+      "host": "127.0.0.1",
+      "uin": "2129440169",
+      "webuiPort": 6099,
+      "portSource": "discovered",
+      "discoverySource": "manual",
+      "description": "内置预设提供的可选起点，路径与启动方式均可自由编辑",
+      "createdAt": 1795543239353
+    }
+  ],
+  "profiles": [
+    {
+      "key": "snowcat",
+      "name": "SnowCat",
+      "instanceIds": [
+        "builtin-snowcat-01"
+      ],
+      "description": "内置预设 · 可作为起点自行修改",
+      "builtin": true
+    }
+  ],
+  "activeProfileId": "snowcat",
+  "activeInstanceId": "builtin-snowcat-01"
+}

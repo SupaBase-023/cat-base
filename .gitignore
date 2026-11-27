@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+*.log
+.DS_Store
+
+# 早期排障留下的 TypeScript 副本（约 10MB 第三方代码），不是本项目源码
+.typescript-broken/
+
+# 本地临时产物
+*.local
+.tmp/
+uploads/

@@ -1,0 +1,603 @@
+import { ipcMain, clipboard, dialog, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  ActionName, AppConfig, ConfigBundle, Instance, Profile, RemoteInput, TaskKind, TaskStatus, WebUIInfo
+} from '../shared/types';
+import {
+  addTask, appInfo, clearTasks, getMetricsSeries, getV3Snapshot, listRemotes, listTasks,
+  removeRemote, saveRemote, setTaskProgress, setTaskStatus, testRemote
+} from './v3';
+import {
+  getBundle, saveSettings, configFilePath,
+  addInstance, updateInstance, removeInstance, setActiveInstance,
+  addProfile, updateProfile, removeProfile, duplicateProfile, switchProfile,
+  getActiveBotId, setActiveBotId
+} from './config';
+import { logError, logInfo, logStore } from './log-tail';
+import { getSnapshot, refreshNow, maskUin } from './status';
+import { performAction } from './process-manager';
+import * as webui from './webui';
+import { applyAutoStart } from './autostart';
+import { components } from './components';
+import { getMainWindow, showMainWindow, minimizeWindow, toggleMaximize, setActiveView as wmSetView, confirmExit } from './window-manager';
+import {
+  startDiscovery, cancelDiscovery, getCandidates, getDiscoveryState
+} from './discovery';
+import {
+  listBots, saveBot, removeBot, startBot, stopBot, botRunning, botStates, botLogTail, botDirs,
+  botQuickLoginList, botSetQuickLogin, botLoginInfo, getBot, readTokenFromRuntime, updateBotUin,
+  isPortFree, allocatePort
+} from './bots';
+import { describeFrameworks } from './frameworks';
+import {
+  deleteBotEndpoint, endpointCounts, readBotEndpoints, saveBotEndpoint, toggleBotEndpoint
+} from './bot-endpoints';
+import {
+  componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
+  localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
+  restoreComponent, setUpdateSettings, uninstallComponent, updateSettings
+} from './component-manager';
+import type {
+  ComponentAction, ComponentInstallInput, ComponentPhase, ComponentProgress,
+  RemoteDeployInput, RemotePhase, RemoteSecret
+} from '../shared/types';
+import { deployRemote, probeRemote } from './remote-deploy';
+import { sshCapability } from './remote-exec';
+import {
+  clearRemoteBot, getRemoteBot, remoteControl, remoteLogs, remoteStatus, saveRemoteBot
+} from './remote-bot';
+import {
+  listTerminals, createTerminal, writeTerminal, killTerminal,
+  type TerminalCwdKind
+} from './terminal';
+import {
+  ONEBOT_ACTIONS, onebotTarget, onebotCall, startEventStream, stopEventStreamPublic
+} from './debug-console';
+import {
+  chatConversations, chatHistory, chatSend, chatRecall, chatForward, chatSearch,
+  chatClear, chatStoreDir, startChatEvents, stopChatEvents
+} from './chat';
+
+function send(channel: string, payload: unknown): void {
+  const win = getMainWindow();
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function changed(bundle: ConfigBundle): ConfigBundle {
+  send('config:changed', bundle);
+  refreshNow();
+  return bundle;
+}
+
+/** 组件安装进度 → 渲染层事件（不轮询、不写日志噪音）。 */
+function phaseFor(percent: number): ComponentPhase {
+  if (percent >= 100) return 'done';
+  if (percent >= 95) return 'cleanup';
+  if (percent >= 78) return 'install';
+  if (percent >= 70) return 'backup';
+  if (percent >= 60) return 'extract';
+  if (percent >= 55) return 'verify';
+  if (percent >= 5) return 'download';
+  return 'resolve';
+}
+
+function pushProgress(
+  opId: string, componentId: string, action: ComponentAction,
+  percent: number, message: string, override?: ComponentPhase
+): void {
+  const payload: ComponentProgress = {
+    opId, componentId, action,
+    phase: override ?? phaseFor(percent),
+    percent: Math.max(0, Math.min(100, Math.round(percent))),
+    message
+  };
+  send('component:progress', payload);
+}
+
+function componentLabel(id: string): string {
+  if (id === 'qq') return 'QQ 运行时';
+  if (id === 'napcat') return 'NapCat 标准协议端';
+  if (id === 'snowcat') return 'SnowCat 融合运行端';
+  if (id === 'snowluma') return 'SnowLuma 高级 Hook 协议端';
+  return id;
+}
+
+export function registerIpc(): void {
+  /* ------------------------------- 配置 ------------------------------- */
+  ipcMain.handle('config:get', () => getBundle());
+  ipcMain.handle('config:settings', (_e, patch: Partial<AppConfig>) => {
+    const next = saveSettings(patch);
+    logInfo('设置已保存');
+    return changed(next);
+  });
+
+  ipcMain.handle('instance:add', (_e, input: Partial<Instance> & { name: string; launchType: Instance['launchType'] }) =>
+    changed(addInstance(input)));
+  ipcMain.handle('instance:update', (_e, id: string, patch: Partial<Instance>) =>
+    changed(updateInstance(id, patch)));
+  ipcMain.handle('instance:remove', (_e, id: string) => changed(removeInstance(id)));
+  ipcMain.handle('instance:activate', (_e, id: string) => {
+    setActiveInstance(id);
+    send('config:changed', getBundle());
+    webui.leaveWebUI();
+    refreshNow();
+    return true;
+  });
+
+  ipcMain.handle('profile:add', (_e, input: { name: string; description?: string; instanceIds?: string[] }) =>
+    changed(addProfile(input)));
+  ipcMain.handle('profile:update', (_e, key: string, patch: Partial<Profile>) =>
+    changed(updateProfile(key, patch)));
+  ipcMain.handle('profile:remove', (_e, key: string) => changed(removeProfile(key)));
+  ipcMain.handle('profile:duplicate', (_e, key: string) => changed(duplicateProfile(key)));
+  ipcMain.handle('profile:switch', (_e, key: string) => {
+    const next = switchProfile(key);
+    webui.leaveWebUI();
+    return changed(next);
+  });
+
+  /* ------------------------------- 发现 ------------------------------- */
+  ipcMain.handle('discovery:start', () => startDiscovery());
+  ipcMain.handle('discovery:cancel', () => cancelDiscovery());
+  ipcMain.handle('discovery:candidates', () => getCandidates());
+  ipcMain.handle('discovery:state', () => getDiscoveryState());
+  ipcMain.handle('discovery:addFrom', (_e, candidateKey: string) => {
+    const candidate = getCandidates().find((c) => c.candidateKey === candidateKey);
+    if (!candidate) return changed(getBundle());
+    return changed(addInstance({
+      name: candidate.name,
+      launchType: candidate.launchType,
+      qqPath: candidate.qqPath,
+      shellDir: candidate.shellDir,
+      nodePath: candidate.nodePath,
+      entryFile: candidate.entryFile,
+      webuiPort: candidate.webuiPort,
+      portSource: candidate.webuiPort ? 'discovered' : undefined,
+      discoverySource: candidate.sources[0] ?? 'auto:path'
+    }));
+  });
+
+  /* --------------------------- 状态 / 日志 --------------------------- */
+  ipcMain.handle('status:get', () => getSnapshot());
+  ipcMain.handle('status:refresh', () => { refreshNow(); return getSnapshot(); });
+  ipcMain.handle('logs:get', () => logStore.all());
+  ipcMain.handle('logs:clear', () => { logStore.clear(); return true; });
+  ipcMain.handle('clipboard:write', (_e, text: string) => { clipboard.writeText(text); return true; });
+  ipcMain.handle('action', async (_e, name: ActionName, instanceId?: string) => {
+    const bundle = getBundle();
+    const id = instanceId ?? bundle.activeInstanceId ?? undefined;
+    const inst = bundle.instances.find((i) => i.id === id);
+    const verb: Record<ActionName, string> = {
+      start: '启动', stop: '停止', restart: '重启', reconnect: '重连', abort: '中止'
+    };
+    const task = inst ? addTask(`${verb[name]} ${inst.name}`, 'bot', undefined, inst.id) : null;
+    if (task) setTaskStatus(task.id, 'running');
+    try {
+      const result = await performAction(name, instanceId);
+      if (task) {
+        setTaskStatus(task.id, result.ok ? 'done' : 'failed', result.ok ? undefined : result.reason);
+      }
+      return result;
+    } catch (err) {
+      if (task) setTaskStatus(task.id, 'failed', (err as Error).message);
+      throw err;
+    }
+  });
+
+  /* ------------------------------ v3 数据 ------------------------------ */
+  ipcMain.handle('v3:snapshot', () => getV3Snapshot());
+  ipcMain.handle('v3:series', () => getMetricsSeries());
+  ipcMain.handle('v3:tasks', () => listTasks());
+  ipcMain.handle('v3:task:add', (_e, title: string, kind?: TaskKind, detail?: string) => {
+    addTask(title, kind ?? 'system', detail);
+    return listTasks();
+  });
+  ipcMain.handle('v3:task:status', (_e, id: string, status: TaskStatus, detail?: string) =>
+    setTaskStatus(id, status, detail));
+  ipcMain.handle('v3:task:clear', () => clearTasks());
+  ipcMain.handle('v3:remotes', () => listRemotes());
+  ipcMain.handle('v3:remote:save', (_e, input: RemoteInput) => saveRemote(input));
+  ipcMain.handle('v3:remote:remove', (_e, id: string) => removeRemote(id));
+  ipcMain.handle('v3:remote:test', (_e, id: string) => testRemote(id));
+
+  /* ----------------------------- 远端部署（SSH） ----------------------------- */
+  const remoteOps = { cancelled: new Set<string>() };
+
+  // A4：远端功能可用性自检 —— 不可用就直说原因，别让用户在连接阶段反复失败。
+  ipcMain.handle('remote:capability', () => sshCapability());
+
+  ipcMain.handle('remote:probe', async (_e, id: string, secret?: RemoteSecret) => {
+    const profile = listRemotes().find((r) => r.id === id);
+    if (!profile) return { ok: false, message: '远端档案不存在' };
+    const info = await probeRemote(profile, secret);
+    if (info.ok && info.fingerprint && !profile.knownFingerprint) {
+      saveRemote({ ...profile, knownFingerprint: info.fingerprint });
+      logInfo(`已记录主机指纹 ${profile.name}：${info.fingerprint}`);
+    }
+    return info;
+  });
+
+  ipcMain.handle('remote:deploy', async (_e, input: RemoteDeployInput) => {
+    const profile = listRemotes().find((r) => r.id === input.id);
+    if (!profile) return { ok: false, reason: '远端档案不存在' };
+    const task = addTask(`部署到 ${profile.name}`, 'remote', input.remoteDir);
+    setTaskStatus(task.id, 'running', '准备中');
+    remoteOps.cancelled.delete(input.opId);
+    const emit = (phase: RemotePhase, percent: number, message: string): void => {
+      setTaskProgress(task.id, percent, message);
+      send('remote:progress', {
+        opId: input.opId, remoteId: input.id, phase, percent: Math.round(percent), message
+      });
+    };
+    const result = await deployRemote(profile, input, emit, remoteOps);
+    if (result.host?.fingerprint && !profile.knownFingerprint) {
+      saveRemote({ ...profile, knownFingerprint: result.host.fingerprint });
+    }
+    // 只要文件真的落到远端就记录部署位置：这样「已上传但启动失败」也能在远端页直接重试启动，
+    // 而不是让用户再去翻日志找目录。
+    if (result.remoteDir) {
+      saveRemoteBot({
+        profileId: input.id,
+        dir: result.remoteDir,
+        startCommand: input.startCommand?.trim() || 'node napcat.mjs',
+        deployedAt: Date.now()
+      });
+    }
+    setTaskStatus(task.id, result.ok ? 'done' : 'failed', result.ok ? (result.remoteDir ?? '完成') : result.reason);
+    if (!result.ok) {
+      send('remote:progress', { opId: input.opId, remoteId: input.id, phase: 'error', percent: 0, message: result.reason ?? '失败' });
+    }
+    return result;
+  });
+
+  ipcMain.handle('remote:cancel', (_e, opId: string) => {
+    remoteOps.cancelled.add(opId);
+    setTimeout(() => remoteOps.cancelled.delete(opId), 60_000);
+    return true;
+  });
+
+  /* -------------------------- 远端运行时：启停/状态/日志 -------------------------- */
+  ipcMain.handle('remote:bot:record', (_e, profileId: string) => getRemoteBot(profileId) ?? null);
+  ipcMain.handle('remote:bot:status', async (_e, profileId: string, dir: string, secret?: RemoteSecret) => {
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!profile) return { ok: false, state: 'unknown' as const, dir, message: '远端档案不存在' };
+    return remoteStatus(profile, secret, dir);
+  });
+  ipcMain.handle('remote:bot:control', async (
+    _e, profileId: string, dir: string, action: 'start' | 'stop' | 'restart', secret?: RemoteSecret
+  ) => {
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!profile) return { ok: false, reason: '远端档案不存在' };
+    const verb = action === 'start' ? '启动' : action === 'stop' ? '停止' : '重启';
+    const task = addTask(`${verb}远端 ${profile.name}`, 'remote', dir);
+    setTaskStatus(task.id, 'running', '连接中');
+    const result = await remoteControl(profile, secret, dir, action);
+    setTaskStatus(task.id, result.ok ? 'done' : 'failed', result.ok ? (result.status?.message ?? '完成') : result.reason);
+    const record = getRemoteBot(profileId);
+    if (record) saveRemoteBot({ ...record, lastActionAt: Date.now() });
+    return result;
+  });
+  ipcMain.handle('remote:bot:logs', async (
+    _e, profileId: string, dir: string, lines: number, secret?: RemoteSecret
+  ) => {
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!profile) return { ok: false, text: '', reason: '远端档案不存在' };
+    return remoteLogs(profile, secret, dir, lines);
+  });
+  ipcMain.handle('remote:forget', (_e, profileId: string) => {
+    clearRemoteBot(profileId);
+    return true;
+  });
+
+  ipcMain.handle('v3:info', () => appInfo());
+
+  /* ----------------------------- Bot 档案 ----------------------------- */
+  ipcMain.handle('bots:list', () => listBots());
+  ipcMain.handle('bots:save', async (_e, input: Parameters<typeof saveBot>[0]) => {
+    try {
+      const bots = await saveBot(input);
+      refreshNow();
+      return { ok: true, bots };
+    } catch (err) {
+      return { ok: false, reason: (err as Error).message, bots: listBots() };
+    }
+  });
+  ipcMain.handle('bots:remove', async (_e, id: string) => removeBot(id));
+  ipcMain.handle('bots:start', async (_e, id: string) => {
+    const r = await startBot(id);
+    const bot = listBots().find((b) => b.id === id);
+    // 启动成功即把内嵌 WebUI 绑定到这个 Bot：用户刚点的那个 Bot 才是他要看的那个。
+    if (r.ok) setActiveBotId(id);
+    const task = addTask(`启动 ${bot?.name ?? id}`, 'bot', undefined, id);
+    setTaskStatus(task.id, r.ok ? 'done' : 'failed', r.reason);
+    refreshNow();
+    return r;
+  });
+  ipcMain.handle('bots:activate', (_e, id: string) => {
+    setActiveBotId(id);
+    webui.leaveWebUI();
+    return changed(getBundle());
+  });
+  ipcMain.handle('bots:stop', async (_e, id: string) => {
+    // 必须等进程真的退出再回报，否则界面显示「已停止」而 QQ 还在（状态说谎）。
+    const r = await stopBot(id);
+    const bot = listBots().find((b) => b.id === id);
+    const task = addTask(`停止 ${bot?.name ?? id}`, 'bot', undefined, id);
+    setTaskStatus(task.id, r.ok ? 'done' : 'failed', r.reason);
+    refreshNow();
+    return r;
+  });
+  ipcMain.handle('bots:states', () => botStates());
+  ipcMain.handle('bots:portFree', async (_e, port: number) => isPortFree(Number(port)));
+  ipcMain.handle('bots:allocatePort', async (_e, start?: number) =>
+    allocatePort(Number(start) > 0 ? Number(start) : 6099));
+  ipcMain.handle('bots:log', (_e, id: string, lines?: number) => botLogTail(id, lines));
+  ipcMain.handle('bots:dirs', (_e, id: string) => botDirs(id));
+  ipcMain.handle('bots:quickLogin', (_e, id: string) => botQuickLoginList(id));
+  ipcMain.handle('bots:loginInfo', (_e, id: string) => botLoginInfo(id));
+  ipcMain.handle('bots:setQuickLogin', (_e, id: string, uin: string) => botSetQuickLogin(id, uin));
+
+  /* --------------------- OneBot 11 接入点（B1：真实配置文件） --------------------- */
+  // 唯一操作对象：<runtimeRoot>/config/onebot11_<uin>.json 的 network 段。
+  // 写入层已经做了「合并写 + .bak 备份 + 原子写」，这里只负责转发与刷新状态。
+  ipcMain.handle('bots:endpoints', (_e, id: string) => readBotEndpoints(id));
+  ipcMain.handle('bots:endpointCounts', () => endpointCounts());
+  ipcMain.handle('bots:endpointSave', (
+    _e, id: string, kind: string, index: number | null, item: Record<string, unknown>
+  ) => {
+    const r = saveBotEndpoint(id, kind, index, item ?? {});
+    if (r.ok) refreshNow();
+    return r;
+  });
+  ipcMain.handle('bots:endpointDelete', (_e, id: string, kind: string, index: number) => {
+    const r = deleteBotEndpoint(id, kind, index);
+    if (r.ok) refreshNow();
+    return r;
+  });
+  ipcMain.handle('bots:endpointToggle', (_e, id: string, kind: string, index: number, enable: boolean) => {
+    const r = toggleBotEndpoint(id, kind, index, Boolean(enable));
+    if (r.ok) refreshNow();
+    return r;
+  });
+  ipcMain.handle('frameworks:list', (_e, root?: string) => describeFrameworks(root));
+  ipcMain.handle('bots:running', () => {
+    const out: Record<string, boolean> = {};
+    for (const b of listBots()) out[b.id] = botRunning(b.id);
+    return out;
+  });
+  ipcMain.handle('components:list', () => components());
+
+  /* ----------------------------- 组件管理 v3.1 ----------------------------- */
+  ipcMain.handle('components:managed', (_e, root?: string) => componentStatuses(root));
+  ipcMain.handle('components:sources', () => componentSources());
+  ipcMain.handle('components:check', (_e, id: string) => componentCheck(id));
+  ipcMain.handle('components:roots', () => componentRoots());
+  ipcMain.handle('components:restore', async (_e, id: string, root?: string) => {
+    const opId = `op_${Date.now().toString(36)}`;
+    const label = componentLabel(id);
+    const task = addTask(`回滚 ${label}`, 'component');
+    setTaskStatus(task.id, 'running', '准备中');
+    let last = 0;
+    const emit = (percent: number, message: string): void => {
+      last = percent;
+      setTaskProgress(task.id, percent, message);
+      pushProgress(opId, id, 'install', percent, message);
+    };
+    const result = await restoreComponent(id, root, emit);
+    setTaskStatus(task.id, result.ok ? 'done' : 'failed', result.ok ? '已回滚' : result.reason);
+    if (!result.ok) pushProgress(opId, id, 'install', last, result.reason ?? '回滚失败', 'error');
+    refreshNow();
+    return result;
+  });
+
+  ipcMain.handle('components:backupDir', (_e, id?: string) => { void shell.openPath(openBackupDir(id)); return true; });
+  ipcMain.handle('components:openPath', (_e, target: string) => {
+    if (!target || !fs.existsSync(target)) return false;
+    void shell.openPath(fs.statSync(target).isDirectory() ? target : path.dirname(target));
+    return true;
+  });
+  ipcMain.handle('components:sourceGet', (_e, id: string) => rememberedSource(id));
+  ipcMain.handle('components:sourceSet', (_e, id: string, url: string) => { rememberSource(id, url); return true; });
+  // B3：三级来源的用户配置（本地包目录 → 自定义 URL → GitHub Release）
+  ipcMain.handle('components:updateSettings', () => updateSettings());
+  ipcMain.handle('components:setUpdateSettings', (_e, patch: { localDir?: string; customUrl?: string }) =>
+    setUpdateSettings(patch ?? {}));
+  ipcMain.handle('components:localPackages', () => localPackages());
+  ipcMain.handle('components:localPackageFor', (_e, id: string) => localPackageFor(id));
+
+  ipcMain.handle('components:install', async (_e, input: ComponentInstallInput) => {
+    const opId = `op_${Date.now().toString(36)}`;
+    const label = componentLabel(input.componentId);
+    const task = addTask(`安装 ${label}`, 'component');
+    setTaskStatus(task.id, 'running', '准备中');
+    let last = 0;
+    const emit = (percent: number, message: string): void => {
+      last = percent;
+      setTaskProgress(task.id, percent, message);
+      pushProgress(opId, input.componentId, 'install', percent, message);
+    };
+    try {
+      const result = await installComponent(input, emit);
+      if (result.ok) {
+        setTaskStatus(task.id, 'done', '安装完成');
+        pushProgress(opId, input.componentId, 'install', 100, '安装完成', 'done');
+      } else {
+        setTaskStatus(task.id, 'failed', result.reason);
+        pushProgress(opId, input.componentId, 'install', last, result.reason ?? '安装失败', 'error');
+      }
+      refreshNow();
+      return result;
+    } catch (err) {
+      setTaskStatus(task.id, 'failed', (err as Error).message);
+      pushProgress(opId, input.componentId, 'install', last, (err as Error).message, 'error');
+      return { ok: false, reason: (err as Error).message };
+    }
+  });
+
+  ipcMain.handle('components:uninstall', async (_e, id: string, root?: string) => {
+    const opId = `op_${Date.now().toString(36)}`;
+    const label = componentLabel(id);
+    const task = addTask(`卸载 ${label}`, 'component');
+    setTaskStatus(task.id, 'running', '准备中');
+    let last = 0;
+    const emit = (percent: number, message: string): void => {
+      last = percent;
+      setTaskProgress(task.id, percent, message);
+      pushProgress(opId, id, 'uninstall', percent, message);
+    };
+    try {
+      const result = await uninstallComponent(id, root, emit);
+      if (result.ok) {
+        setTaskStatus(task.id, 'done', '已卸载');
+        pushProgress(opId, id, 'uninstall', 100, '已卸载', 'done');
+      } else {
+        setTaskStatus(task.id, 'failed', result.reason);
+        pushProgress(opId, id, 'uninstall', last, result.reason ?? '卸载失败', 'error');
+      }
+      refreshNow();
+      return result;
+    } catch (err) {
+      setTaskStatus(task.id, 'failed', (err as Error).message);
+      return { ok: false, reason: (err as Error).message };
+    }
+  });
+
+
+  /* ----------------------------- 系统能力 ----------------------------- */
+  ipcMain.handle('folder:open', (_e, kind: 'logs' | 'userData' | 'shell') => {
+    const bot = getBot(getActiveBotId() ?? '');
+    const dataDir = path.dirname(configFilePath());
+    // 「日志 / Shell 目录」现在指活动 Bot 的运行时目录；没有 Bot 时才回落到数据目录。
+    const target = kind === 'userData' ? dataDir : (bot?.runtimeRoot ?? dataDir);
+    void shell.openPath(target);
+    return true;
+  });
+  ipcMain.handle('dialog:browse', async (_e, kind: 'file' | 'directory', title: string) => {
+    const win = getMainWindow();
+    if (!win) return null;
+    const r = await dialog.showOpenDialog(win, {
+      title,
+      properties: kind === 'directory' ? ['openDirectory', 'createDirectory'] : ['openFile'],
+      filters: kind === 'file'
+        ? [{ name: '安装包 / 压缩包', extensions: ['zip', 'exe', 'msi', '7z'] }, { name: '全部文件', extensions: ['*'] }]
+        : undefined
+    });
+    return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+  });
+  ipcMain.handle('external:open', (_e, url: string) => { webui.openExternalSafe(url); return true; });
+  ipcMain.handle('webui:external', (_e, mode: 'edge' | 'browser') => { webui.openWebUIExternal(mode); return true; });
+  ipcMain.handle('autostart:set', (_e, enabled: boolean) => applyAutoStart(enabled));
+
+  /* ---------------- token / 选号：一律跟随活动 Bot ---------------- */
+  ipcMain.handle('token:masked', () => {
+    const bot = getBot(getActiveBotId() ?? '');
+    const token = bot ? (readTokenFromRuntime(bot.runtimeRoot) || bot.token || '') : '';
+    return token ? `••••${token.slice(-2)}` : '••••';
+  });
+  ipcMain.handle('token:copy', () => {
+    const bot = getBot(getActiveBotId() ?? '');
+    if (!bot) return { ok: false, reason: '还没有机器人：请先在「机器人」页新建 Bot' };
+    // 只从内核真正读取的位置取（<runtimeRoot>/config/webui.json），不拿档案里的旧值糊弄用户。
+    const token = readTokenFromRuntime(bot.runtimeRoot);
+    if (!token) {
+      return { ok: false, reason: `读取 token 失败：${bot.runtimeRoot}\\config\\webui.json 缺少 token` };
+    }
+    clipboard.writeText(token);
+    logInfo('已复制 WebUI token（用户主动触发）');
+    return { ok: true };
+  });
+  ipcMain.handle('uins:quick', async () => {
+    const id = getActiveBotId();
+    if (!id) return [];
+    try {
+      return await botQuickLoginList(id);
+    } catch (err) {
+      logError(`读取快速登录账号失败：${(err as Error).message}`);
+      return [];
+    }
+  });
+  ipcMain.handle('uin:apply', (_e, uin: string) => {
+    const id = getActiveBotId();
+    if (!id) return { ok: false, reason: '还没有机器人：请先在「机器人」页新建 Bot' };
+    // 写 bots.json 的 bot.uin（唯一实体），同时把该 uin 的 onebot11 配置建好。
+    const r = updateBotUin(id, String(uin));
+    if (!r.ok) return r;
+    refreshNow();
+    return { ok: true, reason: `已选择 ${maskUin(String(uin))}` };
+  });
+
+  /* ---------------------------- WebUI 视图 ---------------------------- */
+  ipcMain.handle('webui:enter', (_e, route?: string) => webui.enterWebUI(route));
+  ipcMain.handle('webui:leave', () => { webui.leaveWebUI(); return true; });
+  ipcMain.handle('webui:navigate', (_e, route: string) => webui.navigateWebUI(route));
+  ipcMain.handle('webui:back', () => { webui.goBack(); return true; });
+  ipcMain.handle('webui:forward', () => { webui.goForward(); return true; });
+  ipcMain.handle('webui:reload', () => { webui.reloadWebUI(); return true; });
+  ipcMain.handle('webui:softReload', () => { webui.softReloadWebUI(); return true; });
+  ipcMain.handle('webui:blur', () => { webui.blurWebView(); return true; });
+  ipcMain.handle('webui:retryAuth', async () => webui.retryAuth());
+  ipcMain.handle('webui:openLogin', () => { webui.openLoginPage(); return true; });
+  ipcMain.handle('webui:info', () => webui.getWebUIInfo() as WebUIInfo);
+  ipcMain.handle('webui:checkStatic', () => webui.checkStatic());
+  ipcMain.handle('webui:totp', (_e, code: string) => webui.authenticate(webui.getWebUIInfo().route, true, code));
+  ipcMain.handle('webui:dismissBlank', () => { webui.dismissBlank(); return true; });
+
+  /* ------------------------------- 窗口 ------------------------------- */
+  ipcMain.handle('window:minimize', () => { minimizeWindow(); return true; });
+  ipcMain.handle('window:maximize', () => { toggleMaximize(); return true; });
+  ipcMain.handle('window:close', () => { getMainWindow()?.close(); return true; });
+  ipcMain.handle('view:set', (_e, view: 'console' | 'webui') => {
+    wmSetView(view);
+    if (view === 'webui') webui.enterWebUI();
+    else webui.leaveWebUI();
+    // 统一口径：任何视图切换都通知渲染层（托盘与渲染层走同一条事件，不再两套语义）。
+    send('view:changed', view);
+    return true;
+  });
+  ipcMain.handle('window:show', () => { showMainWindow(); return true; });
+  ipcMain.handle('window:exitCheck', async () => confirmExit());
+
+  ipcMain.handle('debug:warn', (_e, text: string) => { logError(text); return true; });
+
+  /* ----------------------------- 内嵌终端（P0） ----------------------------- */
+  ipcMain.handle('terminal:list', () => listTerminals());
+  ipcMain.handle('terminal:create', (_e, kind: TerminalCwdKind, botId?: string) => {
+    const r = createTerminal(kind, botId);
+    if ('error' in r) logInfo(`终端创建被拒绝：${r.error}`);
+    return r;
+  });
+  ipcMain.handle('terminal:write', (_e, id: string, data: string) => writeTerminal(id, String(data ?? '')));
+  ipcMain.handle('terminal:kill', (_e, id: string) => killTerminal(id));
+
+  /* --------------------------- OneBot 调试台（P0） --------------------------- */
+  ipcMain.handle('onebot:actions', () => ONEBOT_ACTIONS);
+  ipcMain.handle('onebot:target', (_e, botId: string) => onebotTarget(botId));
+  ipcMain.handle('onebot:call', (_e, req: { botId: string; action: string; params: Record<string, unknown> }) =>
+    onebotCall(req.botId, req.action, req.params ?? {}));
+  ipcMain.handle('onebot:eventsStart', (_e, botId: string) =>
+    startEventStream(botId, (text) => send('onebot-debug:event', { text })));
+  ipcMain.handle('onebot:eventsStop', () => { stopEventStreamPublic(); return true; });
+
+  /* --------------------------- 聊天工作台（P1） --------------------------- */
+  ipcMain.handle('chat:conversations', (_e, botId: string) => chatConversations(botId));
+  ipcMain.handle('chat:history', (_e, botId: string, convKey: string, limit?: number, fromKernel?: boolean) =>
+    chatHistory(botId, convKey, limit ?? 200, fromKernel ?? false));
+  ipcMain.handle('chat:send', (_e, botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number) =>
+    chatSend(botId, convKey, text, replyTo, atUserId));
+  ipcMain.handle('chat:recall', (_e, botId: string, messageId: number, convKey?: string) =>
+    chatRecall(botId, messageId, convKey));
+  ipcMain.handle('chat:forward', (_e, botId: string, resId: string) => chatForward(botId, String(resId ?? '')));
+  ipcMain.handle('chat:search', (_e, botId: string, keyword: string, convKey?: string, limit?: number) =>
+    chatSearch(botId, keyword, convKey, limit ?? 200));
+  ipcMain.handle('chat:clear', (_e, botId: string, convKey?: string) => chatClear(botId, convKey));
+  ipcMain.handle('chat:storeInfo', () => ({ dir: chatStoreDir() }));
+  ipcMain.handle('chat:eventsStart', (_e, botId: string) => startChatEvents(botId));
+  ipcMain.handle('chat:eventsStop', () => { stopChatEvents(); return true; });
+}
+
+export function emitToRenderer(channel: string, payload: unknown): void {
+  send(channel, payload);
+}
+
+export type { WebUIInfo };

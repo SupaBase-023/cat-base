@@ -1,0 +1,507 @@
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, InstanceView,
+  ManagedComponent, StatusSnapshot
+} from '../../shared/types';
+import { Card, Chip, Dot, Icon, Modal, PageHead, fmtTime } from '../ui';
+
+interface Props {
+  info: AppInfo | null;
+  status: StatusSnapshot | null;
+  instance: InstanceView | null;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
+}
+
+const KIND_STATE: Record<string, 'ok' | 'plain' | 'warn'> = { framework: 'ok', runtime: 'ok', static: 'plain' };
+
+function ProgressBar({ p }: { p: ComponentProgress }): JSX.Element {
+  const state = p.phase === 'error' ? 'err' : p.phase === 'done' ? 'ok' : 'busy';
+  return (
+    <div className="comp-progress">
+      <div className="comp-progress-top">
+        <Dot state={state} />
+        <span className="tiny strong">{p.message}</span>
+        <span className="tiny faint mono" style={{ marginLeft: 'auto' }}>{p.percent}%</span>
+      </div>
+      <div className="comp-bar"><i style={{ width: `${Math.max(3, p.percent)}%` }} data-error={p.phase === 'error' ? '1' : undefined} /></div>
+    </div>
+  );
+}
+
+interface RowProps {
+  item: ManagedComponent;
+  source?: ComponentSource;
+  progress?: ComponentProgress;
+  onInstall: () => void;
+  onUninstall: () => void;
+  onRestore: () => void;
+  onCheck: () => void;
+  onOpen: () => void;
+  /** 直接用探测到的本地包安装（走 {kind:'archive', path}） */
+  onQuickLocal: (path: string) => void;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
+}
+
+function CompRow({
+  item, source, progress, onInstall, onUninstall, onRestore, onCheck, onOpen, onQuickLocal, onToast
+}: RowProps): JSX.Element {
+  const [pending, setPending] = useState<null | 'uninstall' | 'restore'>(null);
+  const busy = progress && (progress.phase !== 'done' && progress.phase !== 'error');
+
+  return (
+    <Card className="comp-card">
+      <div className="spread" style={{ alignItems: 'flex-start', gap: 16 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="name">{item.name}</span>
+            <Chip kind={item.installed ? KIND_STATE[item.kind] ?? 'ok' : 'plain'}>
+              <Dot state={item.installed ? 'ok' : 'idle'} />
+              {item.installed ? '已安装' : '未安装'}
+            </Chip>
+            {item.updateAvailable ? <Chip kind="warn">有更新</Chip> : null}
+          </div>
+          <div className="desc">{item.summary}</div>
+          <div className="comp-meta mono" title={item.path}>
+            {item.installed ? `版本 ${item.version || '未知'}` : '未检测到'}
+            {item.sourceLabel ? ` · ${item.sourceLabel}` : ''}
+            {item.installedAt ? ` · ${fmtTime(item.installedAt)}` : ''}
+            {item.path ? ` · ${item.path}` : ''}
+          </div>
+          {item.note ? <div className="comp-note">{item.note}</div> : null}
+          {source && !source.available ? (
+            <div className="comp-note warn">
+              自动源不可用：{source.reason ?? '未知原因'}
+              {/* B3：上游没有 Release 时不能只报告失败 —— 必须给出可走的那条路 */}
+              {item.installable ? (
+                <div style={{ marginTop: 8 }}>
+                  <button className="btn btn-sm" onClick={onInstall}>选择本地包</button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {source && source.available && source.detail ? (
+            <div className="comp-note">
+              来源：{source.label} · {source.detail}
+              {source.kind === 'local' && source.sourceUrl ? (
+                <div style={{ marginTop: 8 }}>
+                  <button className="btn btn-sm" onClick={() => onQuickLocal(source.sourceUrl as string)}>
+                    用这个本地包安装
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="comp-actions">
+          {item.installable ? (
+            <button className="btn btn-sm" disabled={Boolean(busy)} onClick={onInstall}>
+              {item.installed ? '更新 / 重装' : '安装'}
+            </button>
+          ) : null}
+          {item.kind !== 'runtime' && item.kind !== 'static' ? (
+            <button className="btn btn-sm btn-ghost" onClick={onCheck} title="探测可用的安装来源">检查来源</button>
+          ) : null}
+          {item.removable ? (
+            pending === 'uninstall' ? (
+              <>
+                <button className="btn btn-sm btn-danger" onClick={() => { setPending(null); onUninstall(); }}>确认卸载</button>
+                <button className="btn btn-sm btn-ghost" onClick={() => setPending(null)}>取消</button>
+              </>
+            ) : (
+              <button className="btn btn-sm btn-danger" disabled={Boolean(busy)} onClick={() => setPending('uninstall')}>卸载</button>
+            )
+          ) : null}
+          {item.backupAvailable ? (
+            pending === 'restore' ? (
+              <>
+                <button className="btn btn-sm btn-primary" onClick={() => { setPending(null); onRestore(); }}>确认回滚</button>
+                <button className="btn btn-sm btn-ghost" onClick={() => setPending(null)}>取消</button>
+              </>
+            ) : (
+              <button className="btn btn-sm" disabled={Boolean(busy)} title="把安装时被覆盖的文件放回去，回到安装前"
+                onClick={() => setPending('restore')}>回滚</button>
+            )
+          ) : null}
+          {item.path && item.installed ? (
+            <button className="btn btn-sm btn-ghost" onClick={onOpen}>打开目录</button>
+          ) : null}
+          {item.id === 'qq' ? (
+            <button className="btn btn-sm btn-ghost" onClick={() => onToast('QQ 由系统安装器管理：设置 → 应用 → 已安装的应用 中卸载', 'info')}>
+              卸载说明
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {progress ? <ProgressBar p={progress} /> : null}
+    </Card>
+  );
+}
+
+interface InstallProps {
+  component: ManagedComponent;
+  root: string;
+  onClose: () => void;
+  onDone: () => void;
+  onToast: Props['onToast'];
+}
+
+function InstallDialog({ component, root, onClose, onDone, onToast }: InstallProps): JSX.Element {
+  const api = window.shellApi;
+  const isQQ = component.id === 'qq';
+  const [kind, setKind] = useState<'archive' | 'folder' | 'url'>('archive');
+  const [file, setFile] = useState('');
+  const [url, setUrl] = useState('');
+  const [sha, setSha] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<ComponentProgress | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    void api.componentSourceGet(component.id).then((v) => setUrl(v)).catch(() => undefined);
+  }, [api, component.id]);
+
+  useEffect(() => {
+    const off = api.onComponentProgress((p) => {
+      if (p.componentId === component.id) setProgress(p);
+    });
+    return off;
+  }, [api, component.id]);
+
+  const choose = async (): Promise<void> => {
+    const picked = await api.browsePath(isQQ ? 'file' : kind === 'folder' ? 'directory' : 'file',
+      isQQ ? '选择 QQ 安装包（.exe / .msi）' : kind === 'folder' ? '选择已解压的组件目录' : '选择组件压缩包（.zip）');
+    if (picked) setFile(picked);
+  };
+
+  const submit = async (): Promise<void> => {
+    setError('');
+    let source: ComponentInstallInput['source'];
+    if (kind === 'url') {
+      if (!url.trim()) { setError('请填写下载地址'); return; }
+      source = { kind: 'url', url: url.trim(), sha256: sha.trim() || undefined };
+    } else if (kind === 'folder') {
+      if (!file) { setError('请选择目录'); return; }
+      source = { kind: 'folder', path: file };
+    } else {
+      if (!file) { setError(isQQ ? '请选择 QQ 安装包' : '请选择压缩包'); return; }
+      source = { kind: 'archive', path: file };
+    }
+
+    setRunning(true);
+    const r = await api.componentInstall({ componentId: component.id, source, runtimeRoot: root || undefined });
+    setRunning(false);
+    if (r.ok) {
+      if (remember && kind === 'url') await api.componentSourceSet(component.id, url.trim());
+      onToast(`${component.name} 安装完成`, 'ok');
+      onDone();
+      onClose();
+    } else {
+      setError(r.reason ?? '安装失败');
+      onToast(r.reason ?? '安装失败', 'err');
+    }
+  };
+
+  return (
+    <Modal
+      title={`${component.installed ? '更新' : '安装'} · ${component.name}`}
+      onClose={running ? () => undefined : onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={running}>取消</button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={running}>
+            {running ? '进行中…' : '开始安装'}
+          </button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="field">
+          <span className="field-label">目标运行时</span>
+          <span className="mono tiny">{root || '未指定（将使用当前实例的运行时）'}</span>
+        </div>
+
+        {isQQ ? (
+          <div className="field">
+            <span className="field-label">QQ 安装包</span>
+            <div className="row">
+              <input className="input mono" readOnly value={file} placeholder="选择本地 .exe / .msi" style={{ flex: 1 }} />
+              <button className="btn" onClick={() => void choose()} disabled={running}>浏览…</button>
+            </div>
+            <span className="field-hint">静默安装（/S 或 msiexec /qn），安装完成会自动重新检测版本。</span>
+          </div>
+        ) : (
+          <>
+            <div className="row" style={{ gap: 6 }}>
+              {(['archive', 'folder', 'url'] as const).map((k) => (
+                <button
+                  key={k}
+                  className={`btn btn-sm${kind === k ? '' : ' btn-ghost'}`}
+                  onClick={() => { setKind(k); setError(''); }}
+                  disabled={running}
+                >
+                  {k === 'archive' ? '本地压缩包' : k === 'folder' ? '已解压目录' : '网络地址'}
+                </button>
+              ))}
+            </div>
+
+            {kind === 'url' ? (
+              <>
+                <div className="field">
+                  <span className="field-label">下载地址</span>
+                  <input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/NapCat.Shell.zip" disabled={running} />
+                </div>
+                <div className="field">
+                  <span className="field-label">SHA256（可选）</span>
+                  <input className="input mono" value={sha} onChange={(e) => setSha(e.target.value)} placeholder="留空则不校验" disabled={running} />
+                </div>
+                <label className="row tiny faint" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} disabled={running} />
+                  记住这个地址，下次安装预填
+                </label>
+              </>
+            ) : (
+              <div className="field">
+                <span className="field-label">{kind === 'folder' ? '组件目录' : '压缩包'}</span>
+                <div className="row">
+                  <input className="input mono" readOnly value={file} placeholder={kind === 'folder' ? '选择包含入口文件的目录' : '选择 .zip'} style={{ flex: 1 }} />
+                  <button className="btn" onClick={() => void choose()} disabled={running}>浏览…</button>
+                </div>
+                <span className="field-hint">
+                  需要包含 {component.id === 'napcat' ? 'napcat.mjs' : component.id === 'snowcat' ? 'snowcat-boot.js + winmm.dll' : 'snowluma.mjs'}；
+                  安装前会把将被覆盖的文件备份到数据目录的 component-backups。
+                </span>
+              </div>
+            )}
+          </>
+        )}
+
+        {progress ? <ProgressBar p={progress} /> : null}
+        {error ? <div className="comp-note warn">{error}</div> : null}
+        {running ? <div className="tiny faint">安装期间请勿关闭窗口；正在运行的 Bot 会锁住文件，如遇占用请先停止。</div> : null}
+      </div>
+    </Modal>
+  );
+}
+
+export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.Element {
+  const api = window.shellApi;
+  const [root, setRoot] = useState('');
+  const [roots, setRoots] = useState<Array<{ path: string; label: string }>>([]);
+  const [items, setItems] = useState<ManagedComponent[]>([]);
+  const [sources, setSources] = useState<Record<string, ComponentSource>>({});
+  const [progress, setProgress] = useState<Record<string, ComponentProgress>>({});
+  const [dialog, setDialog] = useState<ManagedComponent | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback((): void => {
+    setLoading(true);
+    void api.componentsManaged(root || undefined)
+      .then((list) => setItems(list))
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  }, [api, root]);
+
+  useEffect(() => {
+    void api.componentRoots().then((rs) => {
+      setRoots(rs);
+      setRoot((cur) => (cur || rs[0]?.path || instance?.shellDir || ''));
+    }).catch(() => undefined);
+  }, [api, instance?.shellDir]);
+
+  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => {
+    const off = api.onComponentProgress((p) => {
+      setProgress((prev) => ({ ...prev, [p.componentId]: p }));
+      if (p.phase === 'done' || p.phase === 'error') reload();
+    });
+    return off;
+  }, [api, reload]);
+
+  const check = async (id: string): Promise<void> => {
+    const src = await api.componentCheck(id);
+    setSources((prev) => ({ ...prev, [id]: src }));
+    onToast(src.available ? `来源可用${src.latest ? ` · 最新 ${src.latest}` : ''}` : src.reason ?? '来源不可用', src.available ? 'ok' : 'info');
+  };
+
+  const uninstall = async (c: ManagedComponent): Promise<void> => {
+    const r = await api.componentUninstall(c.id, root || undefined);
+    if (r.ok) {
+      onToast(`${c.name} 已卸载（文件已移入备份目录）`, 'ok');
+      setProgress((prev) => {
+        const next = { ...prev };
+        delete next[c.id];
+        return next;
+      });
+    } else {
+      onToast(r.reason ?? '卸载失败', 'err');
+    }
+    reload();
+  };
+
+  const install = async (c: ManagedComponent): Promise<void> => {
+    setDialog(c);
+  };
+
+  /**
+   * 直接吃探测到的本地包（B3 第三级兜底）：source 是文件夹安装包路径，按 archive 装上。
+   * 与「选择本地包」走同一条 IPC 分支，只是路径由扫描结果给出，用户不用再选一次。
+   */
+  const quickLocal = async (c: ManagedComponent, file: string): Promise<void> => {
+    const r = await api.componentInstall({
+      componentId: c.id,
+      source: { kind: 'archive', path: file },
+      runtimeRoot: root || undefined
+    });
+    onToast(r.ok ? `${c.name} 已用本地包安装` : (r.reason ?? '安装失败'), r.ok ? 'ok' : 'err');
+    reload();
+  };
+
+  const restore = async (c: ManagedComponent): Promise<void> => {
+    const r = await api.componentRestore(c.id, root || undefined);
+    if (r.ok) {
+      onToast(`${c.name} 已回滚到安装前`, 'ok');
+      setProgress((prev) => { const next = { ...prev }; delete next[c.id]; return next; });
+    } else {
+      onToast(r.reason ?? '回滚失败', 'err');
+    }
+    reload();
+  };
+
+  const framework = items.filter((c) => c.kind === 'framework');
+  const runtime = items.filter((c) => c.kind !== 'framework');
+  const anyProgress = Object.values(progress).some((p) => p.phase !== 'done' && p.phase !== 'error');
+
+  return (
+    <div className="page">
+      <PageHead
+        eyebrow="COMPONENTS"
+        title="组件管理"
+        desc="检测并管理运行时上的 Bot 运行端与 QQ：安装、更新、卸载都留备份，不会误删手动部署的文件。"
+        actions={
+          <div className="row">
+            <button className="btn btn-sm" onClick={() => void api.componentOpenBackup()}>备份目录</button>
+            <button className="btn btn-sm" onClick={reload} disabled={loading || anyProgress}>
+              <Icon name="refresh" size={15} />重新检测
+            </button>
+          </div>
+        }
+      />
+
+      <Card className="comp-target">
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <span className="tiny faint">目标运行时</span>
+          {roots.length > 0 ? (
+            <select className="select" value={root} onChange={(e) => setRoot(e.target.value)} style={{ minWidth: 280 }}>
+              {roots.map((r) => <option key={r.path} value={r.path}>{r.label} · {r.path}</option>)}
+            </select>
+          ) : (
+            <input
+              className="input mono"
+              value={root}
+              onChange={(e) => setRoot(e.target.value)}
+              placeholder="尚未配置运行时；到「机器人」页添加，或直接填目录"
+              style={{ minWidth: 320, flex: 1 }}
+            />
+          )}
+          <span className="tiny faint">共 {items.filter((c) => c.installed).length}/{items.length} 项已就绪</span>
+        </div>
+      </Card>
+
+      <div className="section" style={{ marginTop: 14 }}>
+        <div className="section-head">
+          <span className="section-bar" />
+          <span className="section-title">运行端</span>
+          <span className="section-desc">协议端 / 运行端（NapCat / SnowCat / SnowLuma）；安装后可直接在「机器人」页选用</span>
+        </div>
+        <div className="stack">
+          {framework.map((c) => (
+            <CompRow
+              key={c.id}
+              item={c}
+              source={sources[c.id]}
+              progress={progress[c.id]}
+              onInstall={() => void install(c)}
+              onUninstall={() => void uninstall(c)}
+              onRestore={() => void restore(c)}
+              onCheck={() => void check(c.id)}
+              onOpen={() => void api.componentOpenPath(c.path)}
+              onQuickLocal={(p) => void quickLocal(c, p)}
+              onToast={onToast}
+            />
+          ))}
+          {framework.length === 0 ? <Card className="comp-card"><span className="tiny faint">正在检测…</span></Card> : null}
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-head">
+          <span className="section-bar" />
+          <span className="section-title">运行时与静态资源</span>
+          <span className="section-desc">QQ 由腾讯安装器管理；WebUI 静态资源随内核提供</span>
+        </div>
+        <div className="stack">
+          {runtime.map((c) => (
+            <CompRow
+              key={c.id}
+              item={c}
+              source={sources[c.id]}
+              progress={progress[c.id]}
+              onInstall={() => void install(c)}
+              onUninstall={() => void uninstall(c)}
+              onRestore={() => void restore(c)}
+              onCheck={() => void check(c.id)}
+              onOpen={() => void api.componentOpenPath(c.path)}
+              onQuickLocal={(p) => void quickLocal(c, p)}
+              onToast={onToast}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-head">
+          <span className="section-bar" />
+          <span className="section-title">桌面端</span>
+          <span className="section-desc">外壳自身与运行环境</span>
+        </div>
+        <Card className="comp-card">
+          <div className="name">NapCat Base</div>
+          <div className="desc">通用 NapCat 桌面控制底座：多实例、动态端口、内嵌 WebUI、任务与远端管理</div>
+          <div className="comp-foot">
+            <span className="comp-ver mono">
+              v{info?.version ?? '—'} · Electron {info?.electron ?? '—'} · Chromium {info?.chrome?.split('.')[0] ?? '—'}
+            </span>
+            <div className="row">
+              <button className="btn btn-sm" onClick={() => void api.openFolder('userData')}>数据目录</button>
+              <button className="btn btn-sm" onClick={() => void api.openFolder('logs')}>日志目录</button>
+            </div>
+          </div>
+        </Card>
+        <Card className="comp-card" style={{ marginTop: 12 }}>
+          <div className="name">系统环境</div>
+          <div className="desc">
+            {status?.resources ? `外壳采样：CPU ${status.resources.cpu ?? '—'}% · 内存 ${status.resources.memory ?? '—'}% · ` : ''}
+            {info?.platform ?? '—'}
+          </div>
+          <div className="comp-foot">
+            <span className="comp-ver mono">数据目录 {info?.dataDir ?? '—'}</span>
+          </div>
+        </Card>
+      </div>
+
+      {dialog ? (
+        <InstallDialog
+          component={dialog}
+          root={root}
+          onClose={() => setDialog(null)}
+          onDone={reload}
+          onToast={onToast}
+        />
+      ) : null}
+    </div>
+  );
+}

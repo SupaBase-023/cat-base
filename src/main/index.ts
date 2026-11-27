@@ -1,0 +1,179 @@
+import { app, BrowserWindow, Menu } from 'electron';
+import { initConfig, getBundle, setConfigChangeListener, isMigrated, markMigrated, migrateProfileBotIds, getActiveBotId, pinActiveBot } from './config';
+import { logInfo, logStore, logWarn } from './log-tail';
+import { onToast, onWebUI, onShortcut, onTotpRequired, onDiscovery, emitToast } from './events';
+import { registerIpc } from './ipc';
+import { startStatusLoop, stopStatusLoop, setSnapshotListener, getSnapshot } from './status';
+import { initTray, updateTray, destroyTray } from './tray';
+import { initWebUI, shutdownWebUI } from './webui';
+import { reconcileAutoStart } from './autostart';
+import * as proc from './process-manager';
+import {
+  createMainWindow, getMainWindow, showMainWindow, setActiveView,
+  confirmExit, confirmRestart, destroyMainWindow
+} from './window-manager';
+import { runtime, clearAllTimers } from './runtime';
+import { notify } from './notify';
+import { startV3, stopV3, onV3Update } from './v3';
+import { initBots, stopAllBots, startBot, stopBot, listBots } from './bots';
+import { initComponents } from './component-manager';
+import { initRemoteBots } from './remote-bot';
+import { startBotMetrics, stopBotMetrics } from './bot-metrics';
+import { terminalEvents, shutdownTerminals } from './terminal';
+import { initChat, chatEvents, stopChatEvents } from './chat';
+import { stopEventStreamPublic } from './debug-console';
+
+function notifyRenderer(channel: string, payload: unknown): void {
+  const win = getMainWindow();
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function switchView(view: 'console' | 'webui'): void {
+  setActiveView(view);
+  const webui = require('./webui') as typeof import('./webui');
+  if (view === 'webui') webui.enterWebUI();
+  else webui.leaveWebUI();
+  notifyRenderer('view:changed', view);
+}
+
+function bootstrap(): void {
+  if (!app.requestSingleInstanceLock()) {
+    logWarn('已有 NapCat Base 实例，本实例退出');
+    app.quit();
+    return;
+  }
+  app.on('second-instance', () => {
+    logInfo('检测到第二实例，已切换到现有窗口');
+    showMainWindow();
+  });
+
+  app.setAppUserModelId('com.napcat.base');
+  Menu.setApplicationMenu(null);
+
+  initConfig();
+  initBots(app.getPath('userData'));
+  initComponents(app.getPath('userData'));
+  initRemoteBots(app.getPath('userData'));
+  initChat(app.getPath('userData'));
+  registerIpc();
+  setConfigChangeListener((bundle) => notifyRenderer('config:changed', bundle));
+
+  const win: BrowserWindow = createMainWindow();
+  initWebUI(win);
+
+  let previousAppState = getSnapshot().appState;
+  setSnapshotListener((s) => {
+    if (previousAppState === 'running' && s.appState === 'error' && !s.instances.some((v) => v.runtime.pending !== 'none')) {
+      notify('实例离线', '内核或 WebUI 连接已断开，请查看日志。');
+      emitToast('实例离线，请查看日志', 'error', 5000);
+    }
+    previousAppState = s.appState;
+    updateTray(s);
+    notifyRenderer('status:update', s);
+  });
+  logStore.onAppend((items) => notifyRenderer('log:append', items));
+  onToast((t) => notifyRenderer('toast', t));
+  onWebUI((w) => notifyRenderer('webui:update', w));
+  onShortcut((s) => notifyRenderer('shortcut', s));
+  onTotpRequired(() => notifyRenderer('ui:totp', true));
+  onDiscovery((p) => notifyRenderer('discovery:progress', p));
+
+  // 内嵌终端：数据流与退出事件转发渲染层（不轮询）。
+  terminalEvents.on('data', (id: string, data: string) => notifyRenderer('terminal:data', { id, data }));
+  terminalEvents.on('exit', (id: string, code: number | null) => notifyRenderer('terminal:exit', { id, code }));
+
+  // 聊天工作台：实时消息与连接状态转发渲染层（不轮询）。
+  chatEvents.on('message', (msg) => notifyRenderer('chat:message', msg));
+  chatEvents.on('status', (s) => notifyRenderer('chat:status', s));
+
+  initTray(
+    {
+      showConsole: () => { showMainWindow(); switchView('console'); },
+      // D13：托盘「显示 WebUI」以前只切了主进程的 view 标记，渲染层完全不知道，
+      // 所以点了没反应。现在 switchView 会 emit view:changed，渲染层据此切到 webui 路由。
+      showWebUI: () => { showMainWindow(); switchView('webui'); },
+      // 托盘动作也走 Bot（唯一实体），不再走旧 Instance 的 process-manager。
+      start: () => {
+        const id = getActiveBotId();
+        if (!id) { emitToast('还没有 Bot：请先在「机器人」页新建', 'error', 4000); return; }
+        void startBot(id).then((r) => emitToast(r.ok ? 'Bot 正在启动' : (r.reason ?? '启动失败'), r.ok ? 'success' : 'error', 4000));
+      },
+      stop: () => {
+        const id = getActiveBotId();
+        if (!id) return;
+        void stopBot(id).then((r) => emitToast(r.ok ? 'Bot 已停止' : (r.reason ?? '停止失败'), r.ok ? 'success' : 'error', 4000));
+      },
+      restart: () => {
+        const id = getActiveBotId();
+        if (!id) return;
+        void confirmRestart().then((yes) => {
+          if (!yes) return;
+          void stopBot(id).then((st) => {
+            if (!st.ok) { emitToast(st.reason ?? '停止失败，未重启', 'error', 5000); return; }
+            void startBot(id).then((r) => emitToast(r.ok ? 'Bot 正在重启' : (r.reason ?? '重启失败'), r.ok ? 'success' : 'error', 4000));
+          });
+        });
+      },
+      openWebUIExternal: () => {
+        const webui = require('./webui') as typeof import('./webui');
+        webui.openWebUIExternal('edge');
+      },
+      settings: () => notifyRenderer('ui:openSettings', '通用'),
+      troubleshoot: () => notifyRenderer('ui:openSettings', '关于与排障'),
+      exit: () => {
+        void confirmExit().then((yes) => {
+          if (yes) {
+            runtime.quitting = true;
+            app.quit();
+          }
+        });
+      }
+    },
+    getSnapshot()
+  );
+
+  startStatusLoop();
+  // B2：全进程唯一的资源采样器（3s，只采正在运行的 Bot），结果随 status 快照下发。
+  startBotMetrics();
+  startV3(app.getPath('userData'));
+  onV3Update((s) => notifyRenderer('v3:update', s));
+  reconcileAutoStart();
+  // 旧 Instance → Bot 档案的迁移只做一次：config.json 里 migrated=true 之后不再执行，
+  // 否则用户删掉的旧实例会每次启动被重新「复活」成 Bot 档案。
+  if (!isMigrated()) {
+    try {
+      const { migrateFromInstances } = require('./bots') as typeof import('./bots');
+      migrateFromInstances(getBundle().instances);
+      migrateProfileBotIds();
+      markMigrated();
+      logInfo('旧实例模型已迁移为 Bot 档案（本操作只执行一次）');
+    } catch (err) {
+      logWarn(`Bot 档案迁移失败，下次启动会重试：${(err as Error).message}`);
+    }
+  }
+  // 活动 Bot 必须是持久化的事实（而不是每次靠「取第一个」兜底），否则 Bot 顺序一变就换了人。
+  pinActiveBot();
+  logInfo('NapCat Base 通用控制底座已启动');
+  const bundle = getBundle();
+  logInfo(`Bot ${listBots().length} 个，Profile ${bundle.profiles.length} 组，端口随 Bot 档案解析`);
+  for (const w of require('./config').getConfigWarnings() as string[]) logWarn(w);
+
+  app.on('before-quit', () => {
+    runtime.quitting = true;
+    stopStatusLoop();
+    stopBotMetrics();
+    stopV3();
+    clearAllTimers();
+    // Bot 内核是本应用拉起的 QQ 进程树，退出时必须主动收拾（挂到托盘不退出，不触发这里）。
+    stopAllBots();
+    proc.shutdownProcessManager();
+    shutdownTerminals();
+    stopChatEvents();
+    stopEventStreamPublic(); // P0 调试台的 SSE 订阅也主动收掉
+    shutdownWebUI();
+    destroyTray();
+    destroyMainWindow();
+  });
+}
+
+void app.whenReady().then(bootstrap);

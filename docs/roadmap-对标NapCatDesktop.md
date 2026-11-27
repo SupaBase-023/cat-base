@@ -1,0 +1,214 @@
+# NapCat Base 对标 NapCatQQ-Desktop 功能补齐计划书
+
+> 本文件是**唯一权威的进度追踪文档**。任何一期做完，都必须更新本文的「进度标记」小节，并新增/更新对应的分期详细文档。
+> 接手原则：**只看本文件 + 对应分期的 `<期号>-*.md` 详细文档，就能知道做到哪、下一步做什么、关键文件在哪。**
+
+- 创建时间：2026-11-26
+- 项目源码根：`C:/Users/zp/WorkBuddy/2026-11-24-20-01-20/snowcat-shell`
+- 交付产物：`Q:\机器人\NapCat-Base-win-x64\resources\app.asar`（打包产物，源码改动后需重新打包）
+
+---
+
+## 一、目标（为什么做这件事）
+
+NapCatQQ-Desktop 已是一个完整的「QQ 机器人桌面工作台」，我们的 NapCat Base 是高质量的内核管理底座，
+但在四大差异化能力上有缺口。目标：**补齐这些能力，使本项目功能覆盖 NapCatQQ-Desktop 全部功能**。
+
+## 二、差距总览（对标结论）
+
+| 能力域 | NapCatQQ-Desktop 有 | 我们现状 | 补齐分期 |
+|---|---|---|---|
+| Bot 部署管理（本机/远端/Docker） | ✅ 完整 | ✅ 已强（含"停止不误杀QQ"） | 无需 |
+| 组件安装/更新（断流换源） | ✅ | ✅ 已强（含回滚、三级来源） | 无需 |
+| 运行监控/掉线通知 | ✅ | ✅ 已有 | 无需 |
+| OneBot 接入点配置 | ✅ | ✅ 已强（直读配置文件） | 无需 |
+| WebUI 内嵌 + 2FA | ✅ | ✅ 已有 | 无需 |
+| **内嵌终端**（本机/远端/Bot） | ✅ | ✅ 已有（P0 交付，纯 Node spawn 管道） | P0 ✅ |
+| **OneBot 调试台**（查接口/填参/看回包/事件流） | ✅ | ✅ 已有（P0 交付，16 Action + 统一 SSE 层） | P0 ✅ |
+| **聊天工作台**（收发/群文件/撤回/合并转发/搜索） | ✅ | ✅ 已有（P1 交付，JSONL 存储 + SSE 实时） | P1 ✅ |
+| 应用端框架实例管理 + 一键对接 | ✅ | ⚠️ 仅注册表 | P2 |
+| 原生截图（区域/标注/长截图） | ✅ | ❌ 无 | P2 |
+| 应用内更新 | ✅ | ⚠️ 手动 | P2 |
+
+## 三、分期与节点清单
+
+### P0 —— 调试运维补齐（内嵌终端 + OneBot 调试台）
+
+| 节点 | 内容 | 状态 |
+|---|---|---|
+| P0-1 | 计划书 + 依赖接入（@xterm/xterm + addon-fit，放弃 node-pty） | ✅ 完成 |
+| P0-2 | 主进程终端模块 `terminal.ts`（spawn 管道 + 多会话管理） | ✅ 完成 |
+| P0-3 | IPC + preload + types 三件套（terminal:*/onebot:* 通道） | ✅ 完成 |
+| P0-4 | 渲染层 `TerminalPage`（xterm.js 挂载 + 多标签） | ✅ 完成 |
+| P0-5 | OneBot 调试台：`debug-console.ts`（HTTP 转发 + SSE 事件流） | ✅ 完成 |
+| P0-6 | 渲染层 `DebugConsolePage`（选接口→填参→看回包 + 事件流） | ✅ 完成 |
+| P0-7 | 侧栏导航接入 + 审计脚本 + 三绿验证 + asar 打包 | ✅ 完成 |
+
+### P1 —— 聊天工作台（✅ 已交付）
+
+| 节点 | 内容 | 状态 |
+|---|---|---|
+| P1-A | 计划书节点细化 + `types.ts` 聊天类型契约（ShellApi） | ✅ 完成 |
+| P1-B | 纯逻辑层 `chat-normalize.ts` + `chat-store.ts`（零 electron 依赖，可审计） | ✅ 完成 |
+| P1-C | 编排层 `chat.ts` + IPC/preload 接通（复用 P0 的 onebotCall / 统一 SSE 层） | ✅ 完成 |
+| P1-D | 聊天 UI `ChatPage.tsx` + 导航/图标/样式 | ✅ 完成 |
+| P1-E | 审计脚本 `audit-chat.mjs` + 三绿验证 + 三轮 QA 复验 | ✅ 完成 |
+| P1-F | asar 打包 + 计划书/交接文档/工作日志 | ✅ 完成 |
+
+**关键技术决策（记录，防止接手者踩坑）**：
+- **消息存储放弃 SQLite**：`better-sqlite3` / `sqlite3` 都是原生模块，会重演 P0 里 `node-pty` 的 `reg.exe` 编译拦截（沙箱黑名单）与 Electron ABI rebuild 双重坑。改用**零依赖 JSON Lines 追加日志**：`<userData>/chat/<botDir>/<convKey>.jsonl`，按 `id` 去重，纯 Node fs，可审计、易备份、易迁移。`recalled` 为粘性字段，撤回不会被重复事件/历史补拉复活。
+- **action 与 event 彻底解耦**（最重要）：action（`get_group_list`/`get_friend_list`/`get_*_msg_history`/`send_msg`/`delete_msg`/`get_forward_msg`）走 `onebotCall` → `network.httpServers`；实时事件走 `onebot-sse.subscribeSse` → `network.httpSseServers`（**独立 host/port/token**）。`callData()` 委托纯函数 `parseActionResponse()`，返回**已剥层的 data 段**（标准形态是裸数组），业务失败透传内核 `wording`。绝不能用 action 端口 `/events` 收事件。
+- **实时消息**：统一 SSE 层多路径探测（`/_events`、`/events`、`/api/_events`、`/`）、generation 竞态防护、带退避重连、`StringDecoder` 防中文截断、多 `data:` 行按 SSE 规范空行 flush + 40ms 兜底。
+- **图片/语音等富媒体**：先做 CQ 码文本化展示（`[图片]` `[语音]`），不做真实资源下载/渲染，作为 P1 已知限制，留待后续。
+
+### P2 —— 应用端对接 + 截图 + 应用内更新
+
+| 节点 | 内容 | 状态 |
+|---|---|---|
+| P2-1 | 应用端框架实例管理 + 一键对接 | ⬜ 待做 |
+| P2-2 | 原生截图（desktopCapturer + 区域标注 + 长截图） | ⬜ 待做 |
+| P2-3 | 应用内更新 | ⬜ 待做 |
+
+---
+
+## 四、进度标记（接手必读）
+
+**当前进度：P0 ✅ 已完成交付；P1 ✅ 已完成交付（三轮 QA 判定可交付 + 5 项 P2 打磨 + asar 打包完成）；下一期是 P2（应用端对接 + 截图 + 应用内更新），尚未开始。**
+> 若在此处看到某期「进行中」但下方勾选未推进，说明会话中断：直接看「三、分期与节点清单」对应分期的表，从第一个 🔄/⬜ 节点继续，不必重读源码。
+
+### P1 节点清单（✅ 全部完成，历史留痕，防中断回溯）
+- [x] P1-A 计划书细化 + types 类型契约
+- [x] P1-B chat-normalize.ts + chat-store.ts
+- [x] P1-C chat.ts + IPC/preload
+- [x] P1-D ChatPage + 导航/图标/样式
+- [x] P1-E 审计脚本（85 断言全绿）+ typecheck/build/test 三绿 + **QA 独立复验**
+- [x] P1-E′ QA 首轮问题修复（协议层/存储/编排/UI/快捷键/审计）
+- [x] P1-E″ 首轮修复后回归三绿 + QA 二次复验
+- [x] P1-E‴ QA 二次复验问题修复（7 项全部落地，详见下方「本轮修复明细」）
+- [x] P1-E⁗ 二次修复后三绿 ✅（374 断言全绿）+ **QA 三次独立复验判定「可交付」**（见下方结论）
+- [x] P1-E⁗′ 打包前 P2 定点打磨 5 项（P2-1/2/3/4/6）+ 连带断言同步 + 回归三绿 ✅（**377 断言全绿**）
+- [x] P1-F **asar 打包 + 交接文档/工作日志**（见下方「本期已交付」）
+
+> ✅ **P1 已全部完成并交付。当前无进行中节点；下一期从 P2-1 开始。**
+
+### ✅ QA 三次独立复验结论（2026-11-27，交付放行）
+QA 工程师严过关全程只读、逐行读码 + 打桩真调生产函数 + 本地 mock SSE 行为级实测，判定 **「可交付」**：
+- 二次复验 7 项（P0-A + P1-A~F）**全部修到位**，其中 P0-A 全链路（打桩 onebotCall 返回裸数组原始 body → `chatConversations` 产出 2 个会话）、P1-B/C（mock SSE 实测探测失败重连、多 data 行拼帧、中文跨 chunk）、P1-F（业务失败 wording 透传）均为**行为级真测**，不是「看代码存在性」。
+- 契约一致：10 个 `chat*` 方法 ↔ preload 10 个 `invoke('chat:*')` ↔ ipc 10 个 handler 一一对应；退出清理 `stopChatEvents()` + `stopEventStreamPublic()` 完整。
+- 剩余发现均为 **P2 边角 / 已知限制**，不阻塞交付。
+
+**P2 处置决策（打包前顺手收掉，避免真机冒烟才暴露）**：
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| P2-1 | `send`/`runSearch` 的 `finally` 复位 loading 无 epoch 快照，理论可重复发送 | ✅ 修（加 `if (epoch === epochRef.current)`） |
+| P2-2 | 切 Bot 的 stop/start 两次未串行化 IPC，理论上可能停掉刚建好的新订阅 | ✅ 修（改为 `await stop` 后再 `start`） |
+| P2-3 | `toggleEvents` 关闭分支状态更新无 seq 校验，快速双击会覆盖新状态灯 | ✅ 修（加 seq 校验） |
+| P2-4 | 审计 D 段 4 条断言用跨函数 `[\s\S]*?` 宽松匹配，未来回归可能漏报 | ✅ 修（改为按函数体 `fnBody()` 切片断言，并补 P2-1/P2-2 回归断言） |
+| P2-6 | 状态灯守卫只拦 `on:true`，残留 `on:false` 文案会串台 | ✅ 修（守卫收紧为 `if (!eventsWantedRef.current) return;`） |
+| P2-5 | `parseActionResponse` 对非标准内核回包（字符串 retcode / `data:null`）边界 | ⬜ **有意保留为已知限制**：OneBot 11 规定 retcode 为 number 且带 status；实测 8 组边界均不抛异常、结构完整，改动收益低且易引入复杂度 |
+
+> 修改范围严格限定：`src/renderer/pages/ChatPage.tsx` + `scripts/audit-chat.mjs`。主进程 / 契约 / 文档由主理人负责，不重叠。
+
+### 本轮（P1-E‴）修复明细 —— 接手者按此核对，勿重复修
+| 原问题 | 修复文件 | 具体改动 |
+|---|---|---|
+| P0-A 会话列表恒为空 | `src/main/chat-normalize.ts` | `extractList()` 加 `Array.isArray(payload)` 直接返回；`extractHistoryMessages` / `normalizeForward` 同步兼容裸数组 |
+| P1-F wording 死代码 | `src/main/chat.ts` + `chat-normalize.ts` | 抽出纯函数 `parseActionResponse(body, transportOk, fallback, action)`，无论传输层 ok 与否都读 body 的 `wording/message/msg`；`callData()` 改为薄封装并删掉自带 bizFailed 判定 |
+| P1-A 审计失真 | `scripts/audit-chat.mjs` | A4 全部样本改为 `callData` 已剥层形态（裸数组）+ 补「裸数组会话列表非空」P0-A 回归断言；新增 A7 行为级真测 `parseActionResponse`；B 段改为委托关系断言；新增 D 段 ChatPage 契约断言 |
+| P1-B 探测失败僵死 | `src/main/onebot-sse.ts` | `probePath` 登记在途 req、`detectSsePath` 支持 `shouldAbort`、`connectWithProbe` 探测失败纳入 `scheduleReconnect` 退避重连 |
+| P1-C 多 data 行误切 | `src/main/onebot-sse.ts` | 改为「空行 flush 主策略 + 40ms 寂静定时器兜底」，不再单行能 parse 就 flush；`StringDecoder` 防中文跨 chunk 截断 |
+| P1-D 切 Bot 不重订阅 | `src/renderer/pages/ChatPage.tsx` | 新增 `eventsWanted` state/ref + `setWanted()` + `eventsSeqRef`，按钮与重订阅以「用户意图」为准而非状态灯；`startEventsFor` 处理 `ok:false`；`switchBot` 无条件停旧订阅后按意图重订阅；状态灯忽略已关闭后的残留 on:true |
+| P1-E 回包串台 | `src/renderer/pages/ChatPage.tsx` | `send`/`runSearch`/`openForward`/`recall`/`doClear` 全部加 epoch/botId/convKey 快照；切 Bot/切会话复位全部在途 loading 与弹层 |
+
+**P1-E‴ 阶段三绿结果（2026-11-27）**：`npm run typecheck` ✅ / `npm run build` ✅（49 模块）/ `npm test` ✅ exit 0，**374 项 PASS、0 FAIL**（含 A4/A7/B/C/D 全段）。`npm test` 链含 `tsc -p tsconfig.main.json`，dist 为最新。
+**最终交付三绿（P2 打磨后，主理人亲自复跑）**：typecheck ✅ / build ✅ / test ✅ exit 0，**377 项 PASS、0 FAIL**。
+
+> ✅ **打包已完成**：Q 盘 `app.asar` 现为 P1 版本（sha256 `c63e6cf3…b9874`，7,361,555 B），旧 P0 版备份 `app.asar.bak-P1-20261127`。详见下方「P1 已交付」交接语。
+
+### QA 二次复验结论（2026-11-26，历史留痕；7 项已全部修完，见 P1-E‴）
+二次复验确认首轮 11 项约 7 项已修到位，但发现：
+| 级别 | 问题 |
+|---|---|
+| **P0-A** | `extractList` 未兼容「payload 本身就是数组」；`callData` 传给 `normalizeGroupList/FriendList` 的是已剥层 data（标准形态=裸数组）→ **会话列表恒为空**，核心不可用。审计样本用未剥层回包掩盖了它 |
+| P1-A | 审计 A4 样本形态错（用完整回包而非 callData 输出），B 段业务失败断言仍是宽松字符串 |
+| P1-B | SSE 路径探测全失败后不重连（先开实时后启 Bot 会永久僵死） |
+| P1-C | SSE 多 data 行拼帧被「单行能 parse 就 flush」误切 |
+| P1-D | 切 Bot 时 `eventStatus.on` 被探测阶段的 false 覆盖 → 不重订阅；`ok:false` 无提示、状态说谎 |
+| P1-E | send 回包 upsert 无 epoch/conv 快照，可串台 |
+| P1-F | `callData` 业务失败 wording 是死代码（onebotCall 已判 ok:false 并丢了 body） |
+
+### QA 首轮复验结论（2026-11-26，历史留痕；已修完，见 P1-E′）
+QA 只读复验判定初版「不可交付」，核心是**协议层错误**而非编译问题：
+
+| 级别 | 问题 | 影响 |
+|---|---|---|
+| **P0 致命** | 事件流接错接入点：`httpServers`（POST action 用）被当成 SSE 事件源；真实事件源是独立的 `httpSseServers`（默认 3002、独立 token），路径也非 `/events` | 「实时接收」100% 收不到，状态灯还会说谎 |
+| P1 严重 | SSE 连接单例竞态（旧回调清掉新连接）、无断线重连/心跳 | 幽灵连接、状态谎报、内核重启后永久失联 |
+| P1 严重 | 切 Bot/会话异步回包串台 | 旧会话数据灌进新会话 |
+| P1 严重 | 撤回标记被重复事件/历史补拉覆盖（消息复活）；被动撤回 notice 未处理 | 撤回不可信 |
+| P1 严重 | `messageId` 为 null / 负整数字符串时去重失效（NapCat message_id 常为负） | 重复气泡、无法撤回 |
+| P1 严重 | 「清空」无确认即删整 Bot 全部记录 | 数据误删风险 |
+| P1 严重 | 全局快捷键吞输入框按键、主进程快捷键表缺 ctrl+3..7 | 输入丢失、WebUI 层快捷键失效 |
+| P1 严重 | `npm test` 未 build 导致审计测旧 dist、契约断言形同虚设 | 「全绿」失真 |
+| P2 | `message_sent` 私聊会话键错、自己发消息 text 带前缀、好友分组结构未展开、UTF-8 跨 chunk 截断、坏行类型校验、`get_forward_msg` 参数/回包结构等 | 数据错乱/中文乱码/进阶功能不可用 |
+
+修复方向（本期）：SSE 改用 `httpSseServers`（独立 token）+ 多路径探测；action 与事件通道彻底解耦；generation 竞态防护 + 带退避重连；请求快照防串台；撤回粘性字段；负 ID 与 pending 归并；清空二次确认；快捷键同步 + 输入框豁免；`test` 补 build + 审计真实回包样本。详见 `docs/P1-聊天工作台.md`「QA 复验与修复」章节。
+
+### P0 已完成节点
+- [x] P0-1 依赖接入（@xterm/xterm@5.5.0 + addon-fit@0.10.0；**放弃 node-pty**，理由见 P0 详细文档）
+- [x] P0-2 终端主进程模块 `src/main/terminal.ts`（纯 Node spawn 管道，多会话，cwd 白名单）
+- [x] P0-3 IPC 三件套（types.ts / ipc.ts / preload 同步）
+- [x] P0-4 终端页 `src/renderer/pages/TerminalPage.tsx`
+- [x] P0-5 调试台后端 `src/main/debug-console.ts`（16 个 Action + HTTP 调用 + SSE 事件流）
+- [x] P0-6 调试台页 `src/renderer/pages/DebugConsolePage.tsx`
+- [x] P0-7 导航接入 + 审计脚本 `scripts/audit-terminal-debug.mjs` + 三绿 + asar 打包
+
+### P0 已交付（历史交接语，保留备查）
+- **功能**：内嵌终端（本机/Bot 运行时/日志目录三个 cwd，多标签）+ OneBot 调试台（16 个常用接口、参数表单、回包展示、SSE 实时事件流）。
+- **产物**：当时的 `app.asar`（sha256 `1ae1c85e…dba27c1`，7,224,527 B），已备份为 `app.asar.bak-P0-20261126`。
+- **验证**：typecheck ✅ / build ✅（48 模块）/ test ✅（exit 0，含 P0 契约审计 34 项断言）。
+
+### ✅ P1 已交付（2026-11-27，本期交接语）
+- **功能**：完整聊天工作台 —— 群/好友会话列表、本地 JSONL 消息存储、历史补拉、收发文字、回复、@、撤回（含被动 notice）、合并转发查看、本地搜索、清空二次确认、SSE 实时接收（独立 httpSseServers + 多路径探测 + 断线重连）、Bot 切换防串台。
+- **产物**：`Q:\机器人\NapCat-Base-win-x64\resources\app.asar`
+  - sha256 `c63e6cf3c2e6defa37a8e2d0888faf189c498c5d1b90a3dbb961bfe1501b9874`，**7,361,555 B**
+  - 旧 asar（P0 版）备份为 `app.asar.bak-P1-20261127`
+  - 解包校验：6 个主进程模块（terminal / debug-console / onebot-sse / chat-normalize / chat-store / chat）+ 渲染层 assets 齐全；渲染入口 `index-CVYB7LV5.js`（含 P2 打磨后的实时开关）。
+- **验证**：三轮 QA 独立复验判定「可交付」；最终 `npm run typecheck` ✅ / `npm run build` ✅（49 模块）/ `npm test` ✅ exit 0、**377 项 PASS / 0 FAIL**；打包脚本零删除方案 `--dry-run` 与正式执行均通过。
+- **文档**：`docs/P1-聊天工作台.md`（完整计划书 + 交接文档 + 真机冒烟 9 步清单）。
+- **已知限制**：富媒体仅文本化、非真 PTY、未接真机内核验证、parseActionResponse 非标准内核边界（详见 P1 文档第七节）。
+- **下一期**：**P2** —— 应用端框架实例管理 + 一键对接、原生截图（desktopCapturer + 区域标注 + 长截图）、应用内更新。从 P2-1 开始，接手先读本文档「三、分期与节点清单」的 P2 表。
+
+### 关键文件索引（接手时优先看）
+
+| 用途 | 路径 |
+|---|---|
+| 总计划书 | `docs/roadmap-对标NapCatDesktop.md`（本文件） |
+| P0 详细文档 | `docs/P0-内嵌终端与调试台.md` |
+| **P1 详细文档（含真机冒烟清单）** | `docs/P1-聊天工作台.md` |
+| P1 纯逻辑层 | `src/main/chat-normalize.ts`（归一化 + `parseActionResponse`）、`src/main/chat-store.ts`（JSONL） |
+| P1 编排层 / 统一 SSE 层 | `src/main/chat.ts`、`src/main/onebot-sse.ts` |
+| P1 聊天 UI | `src/renderer/pages/ChatPage.tsx` |
+| P1 审计脚本 | `scripts/audit-chat.mjs` |
+| 类型 + ShellApi 定义 | `src/shared/types.ts` |
+| IPC 注册 | `src/main/ipc.ts` |
+| preload 暴露 | `src/preload/index.ts` |
+| 主进程入口 | `src/main/index.ts` |
+| 终端主进程模块 | `src/main/terminal.ts` |
+| 调试台主进程模块 | `src/main/debug-console.ts` |
+| 终端页 | `src/renderer/pages/TerminalPage.tsx` |
+| 调试台页 | `src/renderer/pages/DebugConsolePage.tsx` |
+| 路由 + 侧栏 | `src/renderer/App.tsx` |
+| 审计脚本（P0） | `scripts/audit-terminal-debug.mjs` |
+| asar 打包脚本 | `scripts/build-asar.mjs` |
+| token 读取 | `src/main/bots.ts` 的 `readTokenFromRuntime` |
+| 接入点读取 | `src/main/bot-endpoints.ts` 的 `readBotEndpoints` |
+
+---
+
+## 五、接手规则（防止上下文/额度中断）
+
+1. **每完成一个节点**，立即更新本文「进度标记」勾选，并在 `docs/P0-*.md` 记录该节点的实现细节、文件清单、验证结果。
+2. **每期完成**，在本文「分期」表格里把该期状态改为 ✅，并写一段「本期已交付 + 下一期做什么」的交接语。
+3. **中断恢复**：新会话先读本文，按「当前进度」找到下一个未勾选节点，从该节点继续，不必重读全部源码。
+4. **验证口径**：任何代码改动后必须跑 `npm run typecheck`（类型）、`npm run build`（构建），涉及逻辑的加审计脚本并跑 `npm test`。

@@ -1,0 +1,310 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import type {
+  AppConfig, AppInfo, ComponentSource, ConfigBundle, LocalPackageScan, LogEntry, StatusSnapshot, UpdateSettings
+} from '../../shared/types';
+import type { Route } from '../App';
+import { Card, PageHead, Switch, fmtTime } from '../ui';
+
+interface Props {
+  cfg: ConfigBundle | null;
+  info: AppInfo | null;
+  status: StatusSnapshot | null;
+  logs: LogEntry[];
+  activeTab: string;
+  onTab: (tab: string) => void;
+  onSave: (patch: Partial<AppConfig>) => Promise<ConfigBundle>;
+  onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
+  onGo: (r: Route) => void;
+}
+
+const TABS = ['外观', '窗口', '运行', '监控', '更新', '通知', '日志', '数据', '关于'];
+
+function Group({ title, desc, children }: { title: string; desc?: string; children: ReactNode }): JSX.Element {
+  return (
+    <section className="setting-group">
+      <div className="setting-group-title">{title}</div>
+      {desc ? <p className="setting-group-desc">{desc}</p> : null}
+      <Card pad>{children}</Card>
+    </section>
+  );
+}
+
+function Row({ name, hint, children }: { name: string; hint?: string; children: ReactNode }): JSX.Element {
+  return (
+    <div className="setting-row">
+      <div>
+        <div className="setting-name">{name}</div>
+        {hint ? <div className="setting-hint">{hint}</div> : null}
+      </div>
+      <div className="setting-control">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave, onToast, onGo }: Props): JSX.Element {
+  const [roots, setRoots] = useState((cfg?.settings.searchRoots ?? []).join('\n'));
+  const [port, setPort] = useState(String(cfg?.settings.portStartHint ?? 6099));
+  const settings = cfg?.settings;
+
+  /* ------------------------ 组件与更新（B3） ------------------------ */
+  const [upd, setUpd] = useState<UpdateSettings | null>(null);
+  const [scan, setScan] = useState<LocalPackageScan | null>(null);
+  const [updDir, setUpdDir] = useState('');
+  const [updUrl, setUpdUrl] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [srcInfo, setSrcInfo] = useState<ComponentSource | null>(null);
+
+  useEffect(() => {
+    void window.shellApi.componentUpdateSettings().then((v) => {
+      setUpd(v);
+      setUpdDir(v.localDir);
+      setUpdUrl(v.customUrl);
+    }).catch(() => undefined);
+    void window.shellApi.componentLocalPackages().then(setScan).catch(() => undefined);
+  }, []);
+
+  const saveUpdateSettings = async (): Promise<void> => {
+    const v = await window.shellApi.componentSetUpdateSettings({ localDir: updDir, customUrl: updUrl });
+    setUpd(v);
+    setScan(await window.shellApi.componentLocalPackages());
+    onToast('「组件与更新」设置已保存', 'ok');
+  };
+
+  const checkUpdates = async (): Promise<void> => {
+    setChecking(true);
+    try {
+      const src = await window.shellApi.componentCheck('napcat');
+      setSrcInfo(src);
+      setUpd(await window.shellApi.componentUpdateSettings());
+      onToast(
+        src.available ? `当前来源：${src.label}${src.latest ? ` · 最新 ${src.latest}` : ''}` : (src.reason ?? '来源不可用'),
+        src.available ? 'ok' : 'info'
+      );
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const save = async (patch: Partial<AppConfig>): Promise<void> => {
+    await onSave(patch);
+    onToast('设置已保存', 'ok');
+  };
+
+  return (
+    <div className="page">
+      <PageHead eyebrow="SETTINGS" title="设置" desc="外观、窗口、运行与通知修改后请保存；数据页中目录与导入导出可即时操作。" />
+
+      <div className="settings-tabs" role="tablist">
+        {TABS.map((t) => (
+          <button key={t} role="tab" aria-selected={activeTab === t}
+            className={`settings-tab${activeTab === t ? ' active' : ''}`} onClick={() => onTab(t)}>{t}</button>
+        ))}
+      </div>
+
+      {activeTab === '外观' ? (
+        <>
+          <Group title="界面" desc="保存后生效；编辑过程中不会预览主题切换">
+            <Row name="主题" hint="系统跟随 / 浅色 / 深色 / Cappuccino 风味">
+              <div className="seg">
+                {([['system', '系统'], ['light', '浅色'], ['dark', '深色'], ['cappuccino', 'Cappuccino']] as const).map(([v, label]) => (
+                  <button key={v} className={settings?.theme === v ? 'active' : ''} onClick={() => void save({ theme: v })}>{label}</button>
+                ))}
+              </div>
+            </Row>
+            <Row name="关闭窗口时" hint="关窗后进入托盘，Bot 继续在后台运行">
+              <div className="seg">
+                <button className={settings?.closeAction === 'tray' ? 'active' : ''} onClick={() => void save({ closeAction: 'tray' })}>最小化到托盘</button>
+                <button className={settings?.closeAction === 'exit' ? 'active' : ''} onClick={() => void save({ closeAction: 'exit' })}>退出程序</button>
+              </div>
+            </Row>
+          </Group>
+        </>
+      ) : null}
+
+      {activeTab === '窗口' ? (
+        <Group title="启动与窗口" desc="开机自启写入当前用户注册表 Run 项">
+          <Row name="开机自启" hint="登录 Windows 后自动启动 NapCat Base">
+            <Switch on={Boolean(settings?.autoStart)} label="开机自启"
+              onChange={(v) => { void window.shellApi.setAutoStart(v).then(() => save({ autoStart: v })); }} />
+          </Row>
+          <Row name="托盘常驻" hint="关闭窗口后程序驻留托盘，可从托盘菜单显示">
+            <span className="chip chip-ok">已启用</span>
+          </Row>
+          <Row name="单实例锁" hint="重复启动会聚焦已有窗口">
+            <span className="chip chip-ok">已启用</span>
+          </Row>
+        </Group>
+      ) : null}
+
+      {activeTab === '运行' ? (
+        <>
+          <Group title="端口" desc="端口起点只是发现提示，真实端口始终来自实例探活">
+            <Row name="WebUI 端口起点提示" hint="按实例显式端口 → config/webui.json → 连续 100 个端口特征探测">
+              <input className="input" style={{ width: 120 }} value={port} onChange={(e) => setPort(e.target.value)} />
+              <button className="btn" onClick={() => void save({ portStartHint: Number(port) || 6099 })}>保存</button>
+            </Row>
+          </Group>
+          <Group title="自动发现" desc="限定扫描范围，避免遍历整盘">
+            <Row name="搜索根目录" hint="每行一个目录；非系统盘运行时可在此添加盘符根目录">
+              <textarea className="textarea" style={{ width: 420, minHeight: 90 }} value={roots} onChange={(e) => setRoots(e.target.value)} />
+            </Row>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 10 }}>
+              <button className="btn" onClick={() => void window.shellApi.browsePath('directory', '添加搜索根目录')
+                .then((p) => { if (p) setRoots((r) => `${r}${r ? '\n' : ''}${p}`); })}>添加目录…</button>
+              <button className="btn btn-primary" onClick={() => void save({ searchRoots: roots.split('\n').map((s) => s.trim()).filter(Boolean) })}>保存</button>
+            </div>
+          </Group>
+          <Group title="探测节奏" desc="状态簇 1.5s 轮询；进程探测失败时保留上次结果，不会误报停止">
+            <Row name="状态轮询" hint="进程 / WebUI / 接入点 / 选号四格">
+              <span className="chip">1.5 秒</span>
+            </Row>
+          </Group>
+        </>
+      ) : null}
+
+      {activeTab === '监控' ? (
+        <Group title="资源监控" desc="概览页的 CPU / RAM 曲线来自外壳采样">
+          <Row name="采样间隔"><span className="chip">2 秒</span></Row>
+          <Row name="保留点数"><span className="chip">90 点 · 约 3 分钟</span></Row>
+          <Row name="宿主信息"><span className="tiny faint mono">{info?.platform ?? '—'}</span></Row>
+        </Group>
+      ) : null}
+
+      {activeTab === '更新' ? (
+        <>
+          <Group title="组件与更新" desc="来源按优先级三级：本地包目录 → 自定义源 → GitHub Release。前两级由你决定，GitHub 只作兜底。">
+            <Row name="本地包目录" hint="优先级最高：目录里放了 napcat-shell-*.zip，就直接用它，连不上 GitHub 也能装">
+              <input className="input" style={{ width: 300 }} value={updDir} placeholder="例如 D://packages"
+                onChange={(e) => setUpdDir(e.target.value)} />
+              <button className="btn" onClick={() => void window.shellApi.browsePath('directory', '选择本地包目录')
+                .then((p) => { if (p) setUpdDir(p); })}>浏览</button>
+            </Row>
+            <Row name="自定义更新源" hint="优先级第二：可用 {id} 占位，例如 https://mirror.example.com/napcat/{id}.zip">
+              <input className="input" style={{ width: 300 }} value={updUrl} placeholder="https://mirror.example.com/{id}.zip"
+                onChange={(e) => setUpdUrl(e.target.value)} />
+            </Row>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 10 }}>
+              <button className="btn btn-primary" onClick={() => void saveUpdateSettings()}>保存来源设置</button>
+            </div>
+          </Group>
+
+          <Group title="本地包扫描结果" desc="只读扫描：证明「这个目录里到底有没有能用的包」，不移动文件">
+            <Row name="目录">
+              <span className="mono tiny">{scan?.dir || '未设置'}</span>
+              {scan?.dir ? (
+                <button className="btn btn-sm" onClick={() => void window.shellApi.componentOpenPath(scan.dir)}>打开</button>
+              ) : null}
+            </Row>
+            <Row name="状态">
+              <span className={`chip${scan?.exists ? ' chip-ok' : ''}`}>
+                {!scan?.dir ? '未设置' : scan.exists ? '目录存在' : '目录不存在'}
+              </span>
+            </Row>
+            <Row name="可用压缩包" hint="按文件名匹配（napcat / snowcat / snowluma / qq）">
+              <span className="tiny faint">
+                {!scan || scan.files.length === 0 ? '目录里没有 zip' : `${scan.files.length} 个：${scan.files.map((f) => f.name).join('、')}`}
+              </span>
+            </Row>
+          </Group>
+
+          <Group title="检查更新" desc="点一次就按三级顺序探一遍，结果如实显示走的是哪一级">
+            <Row name="上次检查">
+              <span className="chip">{upd?.lastCheckAt ? fmtTime(upd.lastCheckAt) : '从未检查'}</span>
+              <button className="btn btn-sm" disabled={checking} onClick={() => void checkUpdates()}>
+                {checking ? '检查中…' : '检查更新'}
+              </button>
+            </Row>
+            {srcInfo ? (
+              <Row name="当前来源">
+                <div style={{ maxWidth: 460 }}>
+                  <div className="small">{srcInfo.label}{srcInfo.available ? '' : ' · 不可用'}</div>
+                  <div className="tiny faint" style={{ marginTop: 3, wordBreak: 'break-all' }}>
+                    {srcInfo.available ? srcInfo.detail : (srcInfo.reason ?? '未知原因')}
+                  </div>
+                </div>
+              </Row>
+            ) : null}
+            <Row name="本地包 / 直链安装">
+              <button className="btn btn-sm" onClick={() => onGo('components')}>去组件页</button>
+            </Row>
+          </Group>
+        </>
+      ) : null}
+
+      {activeTab === '通知' ? (
+        <Group title="通知" desc="实例离线、组件异常与任务失败会写入通知">
+          <Row name="桌面通知" hint="系统级提示，需要系统允许通知">
+            <Switch on={Boolean(settings?.notificationsEnabled)}
+              onChange={(v) => void save({ notificationsEnabled: v })} label="桌面通知" />
+          </Row>
+          <Row name="离线提示" hint="内核或 WebUI 连接断开时提示">
+            <span className="chip chip-ok">已启用</span>
+          </Row>
+        </Group>
+      ) : null}
+
+      {activeTab === '日志' ? (
+        <Group title="日志" desc="外壳日志与内核启动日志分开保存">
+          <Row name="打开日志目录">
+            <button className="btn" onClick={() => void window.shellApi.openFolder('logs')}>打开目录</button>
+          </Row>
+          <Row name="清空会话日志">
+            <button className="btn" onClick={() => void window.shellApi.clearLogs().then(() => onToast('日志已清空', 'ok'))}>清空</button>
+          </Row>
+          <div className="log-box" style={{ marginTop: 10, height: 260 }}>
+            {logs.slice(-80).map((l) => (
+              <div key={l.id} className={`log-line ${l.level === 'ERROR' ? 'err' : l.level === 'WARN' ? 'warn' : ''}`}>
+                <span className="t">{l.time}</span> {l.text}
+              </div>
+            ))}
+          </div>
+        </Group>
+      ) : null}
+
+      {activeTab === '数据' ? (
+        <Group title="数据与目录" desc="配置与任务数据保存在用户目录，全部 UTF-8 无 BOM">
+          <Row name="应用数据目录"><span className="mono tiny">{info?.dataDir ?? '—'}</span><button className="btn btn-sm" onClick={() => void window.shellApi.openFolder('userData')}>打开</button></Row>
+          <Row name="实例与配置" hint="config.json：设置、实例、Profile">
+            <button className="btn btn-sm" onClick={() => void window.shellApi.openFolder('userData')}>查看</button>
+          </Row>
+          <Row name="任务队列" hint="tasks.json：跨页面任务记录">
+            <button className="btn btn-sm" onClick={() => onGo('tasks')}>去任务页</button>
+          </Row>
+        </Group>
+      ) : null}
+
+      {activeTab === '关于' ? (
+        <Group title="关于 NapCat Base">
+          <Row name="版本"><span className="mono">v{info?.version ?? '—'}</span></Row>
+          <Row name="运行环境"><span className="tiny faint mono">Electron {info?.electron} · Chromium {info?.chrome} · Node {info?.node}</span></Row>
+          <Row name="当前 Bot"><span className="tiny faint">{status?.instances.find((i) => i.id === status.activeInstanceId)?.name ?? '还没有 Bot 档案'}</span></Row>
+          <Row name="上游项目">
+            <button className="btn btn-sm" onClick={() => void window.shellApi.openExternal('https://github.com/NapNeko/NapCatQQ')}>NapCatQQ</button>
+          </Row>
+          <Row name="最近事件"><span className="tiny faint">{logs.length ? fmtTime(Date.now()) : '—'}</span></Row>
+        </Group>
+      ) : null}
+
+      {activeTab === '关于' ? (
+        <Group title="新手常见问题" desc="最短路径跑通；遇到问题先看这里">
+          <Row name="启动按钮是灰的" hint="实例的 Shell 目录或入口文件失效。到机器人页点齿轮编辑，重新选目录。">
+            <button className="btn btn-sm" onClick={() => onGo('bots')}>去检查</button>
+          </Row>
+          <Row name="WebUI 一直未就绪" hint="内核没起来或端口被占用。先看实例状态簇的「进程 / WebUI」，再点「探测端口」。">
+            <span className="chip">看组件页</span>
+          </Row>
+          <Row name="端口冲突" hint="两个实例用了同一端口。编辑其中一个，端口留空让它自动发现。">
+            <span className="chip">自动发现</span>
+          </Row>
+          <Row name="鉴权失败 / 401" hint="内核 token 变了。外壳每次进入 WebUI 都动态读取，仍失败就点「重试鉴权」。">
+            <span className="chip">自动重试</span>
+          </Row>
+          <Row name="中文路径乱码" hint="所有配置按 UTF-8 无 BOM 读写；不要用旧版 PowerShell 直接改配置文件。">
+            <span className="chip chip-ok">已规避</span>
+          </Row>
+        </Group>
+      ) : null}
+    </div>
+  );
+}

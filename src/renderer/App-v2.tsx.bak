@@ -1,0 +1,418 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  ActionName, ConfigBundle, DiscoveryCandidate, DiscoveryProgressPayload,
+  LogEntry, StatusSnapshot, ToastPayload, WebUIInfo
+} from '../shared/types';
+import { TitleBar } from './components/TitleBar';
+import { InstanceList } from './components/InstanceList';
+import { StatusCluster } from './components/StatusCluster';
+import { ActionBar } from './components/ActionBar';
+import { ConfigSummary } from './components/ConfigSummary';
+import { LogPanel } from './components/LogPanel';
+import { FooterBar } from './components/FooterBar';
+import { WebWebView } from './components/WebWebView';
+import { SettingsModal } from './components/SettingsModal';
+import { InstanceFormModal } from './components/InstanceFormModal';
+import { AccountPickerModal } from './components/AccountPickerModal';
+import { ProfileManagerModal } from './components/ProfileManagerModal';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { TotpDialog } from './components/TotpDialog';
+
+interface ConfirmState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
+const EMPTY_CONFIG: ConfigBundle = {
+  settings: {
+    autoStart: false, closeAction: 'tray', notificationsEnabled: true, credentialKey: '',
+    theme: 'dark', lastRoute: '/', activeView: 'console', searchRoots: [], portStartHint: 6099,
+    windowBounds: { console: null, webui: null }
+  },
+  instances: [], profiles: [], activeProfileId: '', activeInstanceId: null
+};
+
+export function App(): JSX.Element {
+  const api = window.shellApi;
+  const [config, setConfig] = useState<ConfigBundle>(EMPTY_CONFIG);
+  const [status, setStatus] = useState<StatusSnapshot | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [webui, setWebui] = useState<WebUIInfo | null>(null);
+  const [activeView, setActiveViewState] = useState<'console' | 'webui'>('console');
+  const [toast, setToast] = useState<ToastPayload | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsGroup, setSettingsGroup] = useState('通用');
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [totpOpen, setTotpOpen] = useState(false);
+  const [maskedToken, setMaskedToken] = useState('••••');
+  const [components, setComponents] = useState<Awaited<ReturnType<typeof api.components>>>([]);
+  const [candidates, setCandidates] = useState<DiscoveryCandidate[]>([]);
+  const [instanceForm, setInstanceForm] = useState<{ id: string | null } | null>(null);
+  const [accountPicker, setAccountPicker] = useState(false);
+  const [profileManager, setProfileManager] = useState(false);
+  const toastTimer = useRef<NodeJS.Timeout | null>(null);
+  const lastRefresh = useRef(0);
+  const quickLoginLoader = useRef<() => Promise<string[]>>(async () => []);
+
+  const showToast = useCallback((text: string, kind: ToastPayload['kind'] = 'info', duration?: number): void => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ text, kind, duration });
+    toastTimer.current = setTimeout(() => setToast(null), duration ?? (kind === 'error' ? 5000 : 3000));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      api.getConfig(), api.getStatus(), api.getLogs(), api.webuiGetInfo(),
+      api.getMaskedToken(), api.components(), api.getCandidates()
+    ]).then(([cfg, st, lg, wi, token, comps, cands]) => {
+      if (!alive) return;
+      setConfig(cfg);
+      setActiveViewState(cfg.settings.activeView);
+      setStatus(st);
+      setLogs(lg);
+      setWebui(wi);
+      setMaskedToken(token);
+      setComponents(comps);
+      setCandidates(cands);
+      if (cfg.settings.activeView === 'webui') void api.webuiEnter();
+    }).catch((e) => showToast(`初始化失败：${(e as Error).message}`, 'error'));
+
+    const offs = [
+      api.onStatus(setStatus),
+      api.onLogs((items) => setLogs((prev) => [...prev, ...items].slice(-600))),
+      api.onToast((t) => showToast(t.text, t.kind, t.duration)),
+      api.onWebUI(setWebui),
+      api.onViewChange(setActiveViewState),
+      api.onOpenSettings((g) => { setSettingsGroup(g); setSettingsOpen(true); }),
+      api.onTotpRequired(() => setTotpOpen(true)),
+      api.onConfigChange((bundle) => {
+        setConfig(bundle);
+        void api.getMaskedToken().then(setMaskedToken);
+      }),
+      api.onDiscovery((p: DiscoveryProgressPayload) => {
+        if (p.state !== 'scanning') void api.getCandidates().then(setCandidates);
+      })
+    ];
+    return () => {
+      alive = false;
+      offs.forEach((off) => off());
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const switchView = useCallback(async (view: 'console' | 'webui'): Promise<void> => {
+    setActiveViewState(view);
+    try {
+      await api.setActiveView(view);
+      requestAnimationFrame(() => {
+        const target = view === 'webui'
+          ? document.querySelector<HTMLElement>('.webview-host')
+          : document.getElementById('tab-console');
+        target?.focus();
+      });
+    } catch (e) { showToast(`切换视图失败：${(e as Error).message}`, 'error'); }
+  }, [api, showToast]);
+
+  const deepLink = useCallback(async (route: string): Promise<void> => {
+    const current = status?.instances.find((v) => v.id === status.activeInstanceId);
+    if (!current?.webuiPort) { showToast('实例 WebUI 端口尚未就绪', 'error'); return; }
+    setActiveViewState('webui');
+    try {
+      await api.setActiveView('webui');
+      await api.webuiEnter(route);
+    } catch (e) { showToast(`打开 WebUI 失败：${(e as Error).message}`, 'error'); }
+  }, [api, showToast, status]);
+
+  const doAction = useCallback(async (name: ActionName): Promise<void> => {
+    const r = await api.action(name);
+    if (!r.ok && r.reason) showToast(r.reason, 'error');
+    else if (r.ok && r.reason) showToast(r.reason, 'success');
+  }, [api, showToast]);
+
+  const handleAction = useCallback((name: ActionName): void => {
+    if (name === 'restart') {
+      setConfirm({
+        title: '确认重启实例',
+        message: '重启将结束当前实例进程并重新拉起，期间服务短暂中断。是否继续？',
+        confirmLabel: '确认重启',
+        onConfirm: () => { setConfirm(null); void doAction('restart'); }
+      });
+      return;
+    }
+    void doAction(name);
+  }, [doAction]);
+
+  const refreshStatus = useCallback(async (): Promise<void> => {
+    const now = Date.now();
+    if (now - lastRefresh.current < 2000) return;
+    lastRefresh.current = now;
+    await api.refreshStatus();
+  }, [api]);
+
+  const requestReload = useCallback((): void => {
+    if (webui?.route === '/terminal') {
+      setConfirm({
+        title: '刷新 WebUI',
+        message: '刷新将断开当前终端会话，是否继续？',
+        confirmLabel: '刷新',
+        onConfirm: () => { setConfirm(null); void api.webuiReload(); }
+      });
+      return;
+    }
+    void api.webuiSoftReload();
+  }, [api, webui?.route]);
+
+  const handleCombo = useCallback((combo: string): void => {
+    switch (combo) {
+      case 'ctrl+tab':
+      case 'ctrl+shift+tab':
+        void switchView(activeView === 'console' ? 'webui' : 'console'); break;
+      case 'ctrl+1': void switchView('console'); break;
+      case 'ctrl+2': void switchView('webui'); break;
+      case 'ctrl+,': if (!settingsOpen) setSettingsOpen(true); break;
+      case 'ctrl+w': void api.windowClose(); break;
+      case 'alt+left': void api.webuiGoBack(); break;
+      case 'alt+right': void api.webuiGoForward(); break;
+      case 'ctrl+l': document.querySelector<HTMLInputElement>('.address-bar')?.focus(); break;
+      case 'ctrl+s': if (activeView === 'console' && !settingsOpen) handleAction('start'); break;
+      case 'ctrl+shift+q': if (activeView === 'console' && !settingsOpen) handleAction('stop'); break;
+      case 'ctrl+r':
+        if (activeView === 'console' && !settingsOpen) handleAction('restart');
+        else if (!settingsOpen) requestReload();
+        break;
+      case 'f5': if (activeView === 'console') void refreshStatus(); else requestReload(); break;
+    }
+  }, [activeView, settingsOpen, switchView, api, handleAction, refreshStatus, requestReload]);
+
+  useEffect(() => {
+    const off = api.onShortcut((s) => handleCombo(s.combo));
+    return off;
+  }, [api, handleCombo]);
+
+  useEffect(() => {
+    if (settingsOpen || confirm || totpOpen || instanceForm || accountPicker || profileManager) void api.webuiBlur();
+  }, [api, settingsOpen, confirm, totpOpen, instanceForm, accountPicker, profileManager]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (settingsOpen || confirm || totpOpen || instanceForm || accountPicker || profileManager) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (ctrl && key === 'tab') { e.preventDefault(); handleCombo(e.shiftKey ? 'ctrl+shift+tab' : 'ctrl+tab'); return; }
+      if (ctrl && key === '1') { e.preventDefault(); handleCombo('ctrl+1'); return; }
+      if (ctrl && key === '2') { e.preventDefault(); handleCombo('ctrl+2'); return; }
+      if (ctrl && key === ',') { e.preventDefault(); handleCombo('ctrl+,'); return; }
+      if (ctrl && key === 'w') { e.preventDefault(); handleCombo('ctrl+w'); return; }
+      if (activeView === 'webui') {
+        if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); handleCombo('alt+left'); }
+        if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); handleCombo('alt+right'); }
+        if (ctrl && key === 'l') { e.preventDefault(); handleCombo('ctrl+l'); }
+        if (e.key === 'F5' || (ctrl && key === 'r')) { e.preventDefault(); requestReload(); }
+        return;
+      }
+      if (ctrl && key === 's') { e.preventDefault(); handleCombo('ctrl+s'); }
+      else if (ctrl && e.shiftKey && key === 'q') { e.preventDefault(); handleCombo('ctrl+shift+q'); }
+      else if (ctrl && key === 'r') { e.preventDefault(); handleCombo('ctrl+r'); }
+      else if (e.key === 'F5') { e.preventDefault(); handleCombo('f5'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeView, settingsOpen, confirm, totpOpen, instanceForm, accountPicker, profileManager, handleCombo, requestReload]);
+
+  const externalPrompt = (mode: 'edge' | 'browser'): void => {
+    setConfirm({
+      title: '在外部打开 WebUI',
+      message: '外部浏览器需重新登录（外壳注入的 Bearer 不会带过去）。是否继续？',
+      confirmLabel: '继续打开',
+      onConfirm: () => { setConfirm(null); void api.openWebUIExternal(mode); }
+    });
+  };
+
+  const activeViewData = status?.instances.find((v) => v.id === status.activeInstanceId) ?? null;
+  const activeInstance = config.instances.find((i) => i.id === config.activeInstanceId);
+
+  const openAccountPicker = (): void => {
+    quickLoginLoader.current = () => api.quickLoginUins();
+    setAccountPicker(true);
+  };
+
+  const editingInstance = instanceForm
+    ? (config.instances.find((i) => i.id === instanceForm.id) ?? null)
+    : null;
+
+  return (
+    <div className="app-shell" id="app-shell">
+      <TitleBar
+        activeView={activeView}
+        appState={status?.appState ?? 'idle'}
+        profiles={config.profiles}
+        activeProfileId={config.activeProfileId}
+        onTab={(v) => void switchView(v)}
+        onSwitchProfile={(key) => { void api.switchProfile(key).then(setConfig); }}
+        onManageProfiles={() => setProfileManager(true)}
+        onMinimize={() => void api.windowMinimize()}
+        onMaximize={() => void api.windowMaximize()}
+        onClose={() => void api.windowClose()}
+        onSettings={() => { setSettingsGroup('通用'); setSettingsOpen(true); }}
+        alert={activeView === 'webui' && status?.appState === 'error' ? '状态异常 · 查看日志' : undefined}
+      />
+
+      <main className={`console-view${activeView === 'console' ? '' : ' hidden'}`} id="panel-console"
+        role="tabpanel" aria-labelledby="tab-console">
+        <InstanceList
+          views={status?.instances ?? []}
+          activeId={status?.activeInstanceId ?? null}
+          discoveryState={status?.discoveryState ?? 'idle'}
+          discoveryProgress={status?.discoveryProgress ?? 0}
+          discoveryTotal={status?.discoveryTotal ?? 3}
+          candidates={candidates}
+          onSelect={(id) => { void api.setActiveInstance(id); void refreshStatus(); }}
+          onAdd={() => setInstanceForm({ id: null })}
+          onDiscover={() => { void api.startDiscovery(); }}
+          onCancelDiscover={() => { void api.cancelDiscovery(); }}
+          onAddCandidate={(key) => { void api.addFromCandidate(key).then(setConfig); }}
+        />
+        <div className="detail-pane">
+          <div className="detail-head hud-panel">
+            <div className="hud-panel__body detail-head__body">
+              <span className="hud-corner" aria-hidden="true" />
+              <span className="detail-index">INSTANCE {String((status?.instances.findIndex((v) => v.id === status.activeInstanceId) ?? -1) + 1).padStart(2, '0')}</span>
+              <h1 className="detail-title">{activeViewData?.name ?? '未选择实例'}</h1>
+              <span className={`hud-badge ${activeViewData?.runtime.status === 'error' ? 'danger' : 'accent'}`}>
+                {activeViewData?.runtime.status === 'error' ? '异常' : activeViewData?.launchType ?? '—'}
+              </span>
+              <span className="detail-spacer" />
+              <button className="icon-btn" aria-label="编辑当前实例" title="编辑当前实例"
+                onClick={() => activeViewData && setInstanceForm({ id: activeViewData.id })}>⚙</button>
+              <button className="icon-btn" aria-label="更多操作" title="操作" onClick={() => { setSettingsGroup('实例'); setSettingsOpen(true); }}>⋯</button>
+            </div>
+          </div>
+          <StatusCluster signals={activeViewData?.signals ?? null} />
+          <ConfigSummary view={activeViewData} maskedToken={maskedToken}
+            onEdit={() => activeViewData && setInstanceForm({ id: activeViewData.id })}
+            onNetwork={() => void deepLink('/network')} />
+          <ActionBar
+            view={activeViewData}
+            autoStart={config.settings.autoStart}
+            onAction={handleAction}
+            onSelectAccount={openAccountPicker}
+            onOpenWebUI={() => void deepLink('/')}
+            onOpenFolder={() => void api.openFolder('shell')}
+            onSettings={() => { setSettingsGroup('实例'); setSettingsOpen(true); }}
+            onAutoStart={(enabled) => {
+              void api.setAutoStart(enabled).then((r) => {
+                if (!r.ok) showToast(r.reason ?? '自启设置失败', 'error');
+                else { void api.saveSettings({ autoStart: enabled }).then(setConfig); showToast(enabled ? '已设置开机自启' : '已取消开机自启', 'success'); }
+              });
+            }}
+            onCopyToken={() => { void api.copyToken().then((r) => showToast(r.ok ? '已复制 WebUI token' : (r.reason ?? '读取失败'), r.ok ? 'success' : 'error')); }}
+          />
+          <LogPanel
+            logs={logs}
+            onClear={() => { void api.clearLogs(); setLogs([]); showToast('日志已清空', 'success'); }}
+            onCopy={() => { void api.copyText(logs.map((l) => `${l.time} [${l.level}] ${l.text}`).join('\n')); showToast('已复制日志', 'success'); }}
+            onOpenWebUI={() => void deepLink('/logs')}
+          />
+        </div>
+      </main>
+
+      <WebWebView
+        visible={activeView === 'webui'}
+        info={webui}
+        status={status}
+        onBack={() => void api.webuiGoBack()}
+        onForward={() => void api.webuiGoForward()}
+        onReload={requestReload}
+        onNavigate={(route) => void deepLink(route)}
+        onExternal={() => externalPrompt('edge')}
+        onBrowser={() => externalPrompt('browser')}
+        onCopyAddress={() => { void api.copyText(webui?.url ?? ''); showToast('已复制 WebUI 地址', 'success'); }}
+        onGoStart={() => { void switchView('console'); handleAction('start'); }}
+        onRetry={() => { void refreshStatus(); void api.webuiRetryAuth(); }}
+        onRetryAuth={() => void api.webuiRetryAuth()}
+        onOpenLogin={() => void api.webuiOpenLogin()}
+        onInstallWebview2={() => void api.openExternal('https://developer.microsoft.com/en-us/microsoft-edge/webview2')}
+        onCheckStatic={() => void api.openFolder('shell')}
+        onViewLogs={() => void deepLink('/logs')}
+      />
+
+      <FooterBar status={status} />
+
+      {toast ? <div className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.text}</div> : null}
+
+      {settingsOpen ? (
+        <SettingsModal
+          settings={config.settings}
+          instances={config.instances}
+          components={components}
+          maskedToken={maskedToken}
+          initialGroup={settingsGroup}
+          onClose={() => setSettingsOpen(false)}
+          onSave={async (patch) => setConfig(await api.saveSettings(patch))}
+          onToast={showToast}
+          onBrowse={(kind, title) => api.browsePath(kind, title)}
+          onOpenFolder={(kind) => void api.openFolder(kind)}
+          onEditInstance={(id) => { setSettingsOpen(false); setInstanceForm({ id }); }}
+        />
+      ) : null}
+
+      {instanceForm ? (
+        <InstanceFormModal
+          initial={editingInstance}
+          onClose={() => setInstanceForm(null)}
+          onBrowse={(kind, title) => api.browsePath(kind, title)}
+          onSave={(input) => {
+            const p = instanceForm.id
+              ? api.updateInstance(instanceForm.id, input)
+              : api.addInstance(input);
+            void p.then((next) => { setConfig(next); setInstanceForm(null); showToast('实例已保存', 'success'); });
+          }}
+        />
+      ) : null}
+
+      {accountPicker ? (
+        <AccountPickerModal
+          instanceName={activeInstance?.name ?? '当前实例'}
+          currentUin={activeInstance?.uin}
+          onClose={() => setAccountPicker(false)}
+          onLoad={() => quickLoginLoader.current()}
+          onApply={async (uin) => {
+            const r = await api.updateInstance(activeInstance!.id, { uin });
+            setConfig(r);
+          }}
+          onOpenWebLogin={() => { setAccountPicker(false); void deepLink('/web_login'); }}
+        />
+      ) : null}
+
+      {profileManager ? (
+        <ProfileManagerModal
+          profiles={config.profiles}
+          instances={config.instances}
+          activeProfileId={config.activeProfileId}
+          onClose={() => setProfileManager(false)}
+          onAdd={(name) => { void api.addProfile({ name }).then(setConfig); }}
+          onRename={(key, name) => { void api.updateProfile(key, { name }).then(setConfig); }}
+          onDuplicate={(key) => { void api.duplicateProfile(key).then(setConfig); }}
+          onRemove={(key) => { void api.removeProfile(key).then(setConfig); }}
+          onSwitch={(key) => { void api.switchProfile(key).then(setConfig); }}
+          onSetInstances={(key, ids) => { void api.updateProfile(key, { instanceIds: ids }).then(setConfig); }}
+        />
+      ) : null}
+
+      {confirm ? (
+        <ConfirmDialog title={confirm.title} message={confirm.message} confirmLabel={confirm.confirmLabel}
+          onConfirm={confirm.onConfirm} onCancel={() => setConfirm(null)} />
+      ) : null}
+
+      {totpOpen ? (
+        <TotpDialog onCancel={() => setTotpOpen(false)}
+          onOpenWebLogin={() => { setTotpOpen(false); void api.webuiOpenLogin(); }}
+          onSubmit={async (code) => { await api.webuiSubmitTotp(code); setTotpOpen(false); showToast('验证码已提交', 'success'); }} />
+      ) : null}
+    </div>
+  );
+}

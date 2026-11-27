@@ -1,0 +1,1001 @@
+/**
+ * 主进程 / preload / 渲染进程共享的领域模型（仅类型，无运行时代码）。
+ * v2 · 通用 NapCat 底座：Instance 与 uin 解耦、launchType 策略化、端口不写死、下游不进模型。
+ */
+import type { EndpointKind } from './endpoints';
+
+/* ============================ 枚举联合 ============================ */
+
+export type LaunchType = 'onekey' | 'shell-node' | 'framework' | 'external';
+
+export type AppState = 'idle' | 'discovering' | 'starting' | 'running' | 'stopping' | 'error';
+
+export type InstanceStatus =
+  | 'unconfigured' | 'discovered' | 'idle' | 'needsSelection'
+  | 'starting' | 'portPending' | 'running' | 'stopping' | 'error';
+
+export type Pending = 'none' | 'starting' | 'stopping';
+
+export type DiscoveryState = 'idle' | 'scanning' | 'found' | 'needsManual' | 'conflict' | 'failed' | 'cancelled';
+
+export type DiscoverySource = 'manual' | 'auto:path' | 'auto:process' | 'auto:config' | 'auto:port';
+
+export type PortState = 'pending' | 'probing' | 'shifted' | 'confirmed' | 'conflict';
+
+export type PortSource = 'configured' | 'discovered';
+
+export type AuthState = 'unknown' | 'ready' | 'need2fa' | 'failed';
+
+export type TrayState = 'idle' | 'running' | 'error';
+
+export type LogLevel = 'INFO' | 'OK' | 'WARN' | 'ERROR' | 'DEBUG';
+
+export type ActiveView = 'console' | 'webui';
+
+export type WebUIState =
+  | 'unready' | 'portProbing' | 'authenticating' | 'ready'
+  | 'authFailed' | 'webviewMissing' | 'blank';
+
+/** 状态灯形状 + 颜色 + 文字三重编码；形状由 state 决定。 */
+export type SignalState = 'ok' | 'transitional' | 'idle' | 'unconfigured' | 'discovering' | 'error';
+
+export type ActionName = 'start' | 'stop' | 'restart' | 'reconnect' | 'abort';
+
+/* ============================ 领域实体 ============================ */
+
+/** 一个可管理的 NapCat 运行时单元，身份由 id 而非账号决定。 */
+export interface Instance {
+  id: string;
+  name: string;
+  launchType: LaunchType;
+  /** onekey 引导入口（exe / 脚本），相对 shellDir 或绝对路径 */
+  bootEntry?: string;
+  /** onekey / 通用：QQ 可执行文件，仅作线索，不写死 */
+  qqPath?: string;
+  /** NapCat Shell 目录；token / config / static 相对它解析 */
+  shellDir?: string;
+  /** shell-node：Node 运行时可执行文件路径 */
+  nodePath?: string;
+  /** shell-node / framework：入口文件 */
+  entryFile?: string;
+  /** framework：框架根目录 */
+  frameworkDir?: string;
+  /** framework：框架配置文件 */
+  configFile?: string;
+  /** external：外部实例主机，默认 127.0.0.1 */
+  host?: string;
+  /** 可选，运行时选择、脱敏展示，无预填 */
+  uin?: string;
+  /** 可配置 / 自动发现；所有地址由它动态生成 */
+  webuiPort?: number;
+  portSource?: PortSource;
+  discoverySource?: DiscoverySource;
+  description?: string;
+  createdAt: number;
+}
+
+/** 会话内运行态（不持久化）。 */
+export interface InstanceRuntime {
+  status: InstanceStatus;
+  pending: Pending;
+  desiredRunning: boolean;
+  portState: PortState;
+  authState: AuthState;
+  processCount: number;
+  pid?: number;
+  zombiePids: number[];
+  endpointCount: number;
+  endpointTotal: number;
+  lastError?: string;
+  startTimedOut: boolean;
+  stopTimedOut: boolean;
+  queued: boolean;
+}
+
+/** 状态簇四格。 */
+export interface SignalInfo {
+  state: SignalState;
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+export interface InstanceSignals {
+  process: SignalInfo;
+  webui: SignalInfo;
+  endpoints: SignalInfo;
+  account: SignalInfo;
+}
+
+/** 渲染进程消费的实例视图 = 持久化字段 + 派生运行态。 */
+export interface InstanceView extends Instance {
+  runtime: InstanceRuntime;
+  signals: InstanceSignals;
+  staticAssetsOk: boolean;
+  conflict: boolean;
+}
+
+/** Instance 集合与排序；SnowCat 只是内置的一个名称。 */
+export interface Profile {
+  key: string;
+  name: string;
+  /** 历史字段：收敛到 Bot 后仅作兼容保留，不再参与业务判断 */
+  instanceIds: string[];
+  /** 分组口径（Bot 唯一实体） */
+  botIds?: string[];
+  description: string;
+  builtin?: boolean;
+}
+
+/** 自动发现候选。 */
+export interface DiscoveryCandidate {
+  candidateKey: string;
+  name: string;
+  launchType: LaunchType;
+  qqPath?: string;
+  shellDir?: string;
+  nodePath?: string;
+  entryFile?: string;
+  webuiPort?: number;
+  sources: DiscoverySource[];
+  conflict: boolean;
+  matchedInstanceId?: string;
+}
+
+/* ============================ 全局配置 ============================ */
+
+/** 应用级设置（不含任何账号 / 下游 / 固定安装根）。 */
+export interface AppConfig {
+  autoStart: boolean;
+  closeAction: 'tray' | 'exit';
+  notificationsEnabled: boolean;
+  /** 前端 localStorage 鉴权键名；留空表示仅请求头注入；禁止字面量 "token" */
+  credentialKey: string;
+  theme: 'dark' | 'light' | 'system' | 'cappuccino';
+  lastRoute: string;
+  activeView: ActiveView;
+  /** 用户可配置的发现搜索根目录 */
+  searchRoots: string[];
+  /** 内核默认端口起点提示（可改）；真实端口一律由实例动态解析 */
+  portStartHint: number;
+  windowBounds: {
+    console: WindowBounds | null;
+    webui: WindowBounds | null;
+  };
+}
+
+/** 主进程交给渲染进程的完整配置快照。 */
+export interface ConfigBundle {
+  settings: AppConfig;
+  instances: Instance[];
+  profiles: Profile[];
+  activeProfileId: string;
+  activeInstanceId: string | null;
+  /** 当前活动 Bot（唯一实体）；null = 还没有 Bot 档案 */
+  activeBotId: string | null;
+}
+
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/* ============================ 状态快照 ============================ */
+
+export interface StatusSnapshot {
+  appState: AppState;
+  instances: InstanceView[];
+  activeProfileId: string;
+  activeInstanceId: string | null;
+  discoveryState: DiscoveryState;
+  discoveryProgress: number;
+  discoveryTotal: number;
+  trayState: TrayState;
+  resources: { cpu: number | null; memory: number | null };
+  /** 每只「正在运行」的 Bot 的资源采样（B2）；未运行 / 未采到 = 没有这个 key */
+  botMetrics?: Record<string, BotMetricInfo>;
+  updatedAt: number;
+}
+
+/* ---------------------------- Bot 资源采样（B2） ---------------------------- */
+
+export interface BotMetricPoint {
+  t: number;
+  /** 整机占比 0~100；null = 这一帧没算出来（不是 0） */
+  cpu: number | null;
+  memMb: number | null;
+}
+
+export interface BotMetricInfo {
+  cpu: number | null;
+  memMb: number | null;
+  /** 最近 60s（3s × 20 点） */
+  series: BotMetricPoint[];
+  /** 拿不到数据时的原因：界面显示「—」并把这段放进 tooltip，绝不编数 */
+  sampling?: string;
+  updatedAt: number;
+}
+
+export interface LogEntry {
+  id: number;
+  time: string;
+  level: LogLevel;
+  text: string;
+}
+
+export interface WebUIInfo {
+  state: WebUIState;
+  message: string;
+  route: string;
+  url: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
+export interface ComponentInfo {
+  name: string;
+  installed: boolean;
+  version: string;
+  required: string;
+  path: string;
+}
+
+export interface ActionResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface ToastPayload {
+  text: string;
+  kind: 'success' | 'error' | 'info';
+  duration?: number;
+}
+
+export interface ShortcutPayload {
+  combo: string;
+}
+
+export interface DiscoveryProgressPayload {
+  state: DiscoveryState;
+  progress: number;
+  total: number;
+}
+
+/* ============================ preload API ============================ */
+
+export interface ShellApi {
+  // 配置与实体
+  getConfig(): Promise<ConfigBundle>;
+  saveSettings(patch: Partial<AppConfig>): Promise<ConfigBundle>;
+  addInstance(input: Partial<Instance> & { name: string; launchType: LaunchType }): Promise<ConfigBundle>;
+  updateInstance(id: string, patch: Partial<Instance>): Promise<ConfigBundle>;
+  removeInstance(id: string): Promise<ConfigBundle>;
+  addProfile(input: { name: string; description?: string; instanceIds?: string[]; botIds?: string[] }): Promise<ConfigBundle>;
+  updateProfile(key: string, patch: Partial<Profile>): Promise<ConfigBundle>;
+  removeProfile(key: string): Promise<ConfigBundle>;
+  duplicateProfile(key: string): Promise<ConfigBundle>;
+  switchProfile(key: string): Promise<ConfigBundle>;
+  setActiveInstance(id: string): Promise<void>;
+
+  // 自动发现
+  startDiscovery(): Promise<DiscoveryState>;
+  cancelDiscovery(): Promise<DiscoveryState>;
+  getCandidates(): Promise<DiscoveryCandidate[]>;
+  addFromCandidate(candidateKey: string): Promise<ConfigBundle>;
+
+  // 状态与日志
+  getStatus(): Promise<StatusSnapshot>;
+  refreshStatus(): Promise<void>;
+  getLogs(): Promise<LogEntry[]>;
+  clearLogs(): Promise<void>;
+  copyText(text: string): Promise<void>;
+  action(name: ActionName, instanceId?: string): Promise<ActionResult>;
+
+  // 系统能力
+  openFolder(kind: 'logs' | 'userData' | 'shell'): Promise<void>;
+  browsePath(kind: 'file' | 'directory', title: string): Promise<string | null>;
+  openExternal(url: string): Promise<void>;
+  openWebUIExternal(mode: 'edge' | 'browser'): Promise<void>;
+  setAutoStart(enabled: boolean): Promise<ActionResult>;
+  components(): Promise<ComponentInfo[]>;
+  getMaskedToken(instanceId?: string): Promise<string>;
+  copyToken(instanceId?: string): Promise<ActionResult>;
+
+  // 选号（能力来自 WebUI，外壳只回填 uin）
+  quickLoginUins(instanceId?: string): Promise<string[]>;
+
+  // WebUI 双视图
+  webuiEnter(route?: string): Promise<WebUIInfo>;
+  webuiLeave(): Promise<void>;
+  webuiNavigate(route: string): Promise<WebUIInfo>;
+  webuiGoBack(): Promise<void>;
+  webuiGoForward(): Promise<void>;
+  webuiReload(): Promise<void>;
+  webuiSoftReload(): Promise<void>;
+  webuiBlur(): Promise<void>;
+  webuiRetryAuth(): Promise<WebUIInfo>;
+  webuiOpenLogin(): Promise<void>;
+  webuiGetInfo(): Promise<WebUIInfo>;
+  webuiCheckStatic(): Promise<boolean>;
+  webuiSubmitTotp(code: string): Promise<WebUIInfo>;
+  webuiDismissBlank(): Promise<void>;
+
+  // 窗口
+  windowMinimize(): Promise<void>;
+  windowMaximize(): Promise<void>;
+  windowClose(): Promise<void>;
+  setActiveView(view: ActiveView): Promise<void>;
+
+  // 事件订阅
+  onStatus(cb: (s: StatusSnapshot) => void): () => void;
+  onLogs(cb: (entries: LogEntry[]) => void): () => void;
+  onToast(cb: (t: ToastPayload) => void): () => void;
+  onWebUI(cb: (info: WebUIInfo) => void): () => void;
+  onShortcut(cb: (s: ShortcutPayload) => void): () => void;
+  onTotpRequired(cb: () => void): () => void;
+  onExitCheck(cb: () => void): () => void;
+  onViewChange(cb: (view: ActiveView) => void): () => void;
+  onOpenSettings(cb: (group: string) => void): () => void;
+  onConfigChange(cb: (bundle: ConfigBundle) => void): () => void;
+  onDiscovery(cb: (p: DiscoveryProgressPayload) => void): () => void;
+
+  /* ---------------- v3：概览 / 任务 / 远端 / 系统指标 ---------------- */
+  v3Snapshot(): Promise<V3Snapshot>;
+  v3Tasks(): Promise<TaskRecord[]>;
+  v3TaskAdd(title: string, kind?: TaskKind, detail?: string): Promise<TaskRecord[]>;
+  v3TaskSetStatus(id: string, status: TaskStatus, detail?: string): Promise<TaskRecord[]>;
+  v3TasksClear(): Promise<TaskRecord[]>;
+  v3Remotes(): Promise<RemoteProfile[]>;
+  v3RemoteSave(input: RemoteInput): Promise<RemoteProfile[]>;
+  v3RemoteRemove(id: string): Promise<RemoteProfile[]>;
+  v3RemoteTest(id: string): Promise<RemoteTestResult>;
+  v3Info(): Promise<AppInfo>;
+
+  /* ---------------- Bot 档案（一份运行时 + N 条账号） ---------------- */
+  botsList(): Promise<Bot[]>;
+  botSave(input: BotInput): Promise<{ ok: boolean; reason?: string; bots: Bot[] }>;
+  botRemove(id: string): Promise<Bot[]>;
+  botStart(id: string): Promise<ActionResult>;
+  botStop(id: string): Promise<ActionResult>;
+  /** 切换活动 Bot（内嵌 WebUI / token / 选号跟随它） */
+  botActivate(id: string): Promise<ConfigBundle>;
+  botsRunning(): Promise<Record<string, boolean>>;
+  frameworksList(runtimeRoot?: string): Promise<FrameworkInfo[]>;
+  botsStates(): Promise<Record<string, { state: string; error?: string }>>;
+  /** 端口体检：true = 真的空闲（connect 探活 + 双栈 exclusive bind 双重判定） */
+  botsPortFree(port: number): Promise<boolean>;
+  /** 从起点往后找一个真的空闲端口（遇占用自动跳过） */
+  botAllocatePort(start?: number): Promise<number>;
+  botLog(id: string, lines?: number): Promise<string[]>;
+  botDirs(id: string): Promise<{ work: string; config: string; log: string }>;
+  botQuickLoginList(id: string): Promise<string[]>;
+  /** 只读：内核当前已登录的 QQ（拿到才算，失败给 reason），供配置页回填并锁定 */
+  botLoginInfo(id: string): Promise<{ ok: boolean; uin?: string; nick?: string; reason?: string }>;
+  botSetQuickLogin(id: string, uin: string): Promise<{ ok: boolean; reason?: string }>;
+
+  /* ---------------- OneBot 11 接入点（读 / 增 / 改 / 删 / 启停） ---------------- */
+  /** 读 `<runtimeRoot>/config/onebot11_<uin>.json` 的 network（含只读的 mcpServers / plugins） */
+  botEndpoints(id: string): Promise<BotEndpointsView>;
+  /** 每只 Bot 的「对外 N 路」（D10：读磁盘配置，不再打 404 的 GetOneBotList） */
+  botEndpointCounts(): Promise<Record<string, { enabled: number; total: number }>>;
+  /** index=null 表示新增；写入前主进程会再校验一次字段 */
+  botEndpointSave(
+    id: string, kind: EndpointKind, index: number | null, item: Record<string, unknown>
+  ): Promise<BotEndpointMutation>;
+  botEndpointDelete(id: string, kind: EndpointKind, index: number): Promise<BotEndpointMutation>;
+  botEndpointToggle(id: string, kind: EndpointKind, index: number, enable: boolean): Promise<BotEndpointMutation>;
+  onV3(cb: (s: V3Snapshot) => void): () => void;
+
+  /* ---------------- 组件管理（安装 / 更新 / 卸载） ---------------- */
+  componentsManaged(runtimeRoot?: string): Promise<ManagedComponent[]>;
+  componentSources(): Promise<ComponentSource[]>;
+  componentCheck(componentId: string): Promise<ComponentSource>;
+  componentInstall(input: ComponentInstallInput): Promise<ComponentOpResult>;
+  componentUninstall(componentId: string, runtimeRoot?: string): Promise<ComponentOpResult>;
+  componentRestore(componentId: string, runtimeRoot?: string): Promise<ComponentOpResult>;
+  componentOpenBackup(componentId?: string): Promise<void>;
+  componentOpenPath(target: string): Promise<boolean>;
+  /** 可选的运行根目录来源（已配置的 Bot 运行时） */
+  componentRoots(): Promise<Array<{ path: string; label: string }>>;
+  componentSourceGet(componentId: string): Promise<string>;
+  componentSourceSet(componentId: string, url: string): Promise<boolean>;
+  /** 「组件与更新」：本地包目录 / 自定义源 / 上次检查时间 */
+  componentUpdateSettings(): Promise<UpdateSettings>;
+  componentSetUpdateSettings(patch: { localDir?: string; customUrl?: string }): Promise<UpdateSettings>;
+  /** 扫一遍本地包目录里的 zip（只读） */
+  componentLocalPackages(): Promise<LocalPackageScan>;
+  onComponentProgress(cb: (p: ComponentProgress) => void): () => void;
+
+  /* ---------------- 远端部署（SSH） ---------------- */
+  /** 远端功能能力自检：ok=false 时 reason 说明为什么不可用 */
+  remoteCapability(): Promise<{ ok: boolean; detail: string; reason?: string }>;
+  remoteProbe(id: string, secret?: RemoteSecret): Promise<RemoteHostInfo>;
+  remoteDeploy(input: RemoteDeployInput): Promise<RemoteDeployResult>;
+  remoteCancel(opId: string): Promise<boolean>;
+  onRemoteProgress(cb: (p: RemoteProgress) => void): () => void;
+
+  /* ---------------- 远端运行时：启停 / 状态 / 日志 ---------------- */
+  remoteBotRecord(profileId: string): Promise<RemoteBotRecord | null>;
+  remoteBotStatus(profileId: string, dir: string, secret?: RemoteSecret): Promise<RemoteRuntimeStatus>;
+  remoteBotControl(profileId: string, dir: string, action: 'start' | 'stop' | 'restart', secret?: RemoteSecret): Promise<RemoteControlResult>;
+  remoteBotLogs(profileId: string, dir: string, lines: number, secret?: RemoteSecret): Promise<RemoteLogsResult>;
+  remoteForget(profileId: string): Promise<boolean>;
+
+  /* ---------------- 内嵌终端（P0） ---------------- */
+  terminalList(): Promise<TerminalSession[]>;
+  terminalCreate(kind: TerminalCwdKind, botId?: string): Promise<TerminalSession | { error: string }>;
+  terminalWrite(id: string, data: string): Promise<boolean>;
+  terminalKill(id: string): Promise<boolean>;
+  onTerminalData(cb: (p: { id: string; data: string }) => void): () => void;
+  onTerminalExit(cb: (p: { id: string; code: number | null }) => void): () => void;
+
+  /* ---------------- OneBot 调试台（P0） ---------------- */
+  onebotDebugActions(): Promise<OneBotActionDef[]>;
+  onebotDebugTarget(botId: string): Promise<OneBotDebugTarget>;
+  onebotDebugCall(req: OneBotDebugRequest): Promise<OneBotDebugResult>;
+  /** 订阅内核事件流（HTTP SSE，转发回渲染层）。返回取消函数由 preload 管理。 */
+  onebotDebugEventsStart(botId: string): Promise<{ ok: boolean; reason?: string }>;
+  onebotDebugEventsStop(): Promise<void>;
+  onOnebotDebugEvent(cb: (p: { text: string }) => void): () => void;
+
+  /* ---------------- 聊天工作台（P1） ---------------- */
+  /** 拉取会话列表（群 + 好友），合并本地存储的最近消息摘要 */
+  chatConversations(botId: string): Promise<ChatConversationList>;
+  /** 读某个会话的历史：优先本地 JSONL，可选从内核补拉并合并去重 */
+  chatHistory(botId: string, convKey: string, limit?: number, fromKernel?: boolean): Promise<ChatHistoryResult>;
+  /** 发送文字消息（replyTo→[CQ:reply]，atUserId→[CQ:at]），均用数组段规避 CQ 转义 */
+  chatSend(botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number): Promise<ChatSendResult>;
+  /** 撤回自己发送的消息（可带 convKey 缩小本地标记扫描范围） */
+  chatRecall(botId: string, messageId: number, convKey?: string): Promise<ChatActionResult>;
+  /** 读取合并转发内容（传转发资源 ID / resid 字符串，不是 message_id） */
+  chatForward(botId: string, resId: string): Promise<ChatForwardResult>;
+  /** 搜索聊天记录（默认全会话，可限定 convKey） */
+  chatSearch(botId: string, keyword: string, convKey?: string, limit?: number): Promise<ChatSearchResult>;
+  /** 清空本地聊天记录（可限定会话；不删内核消息） */
+  chatClear(botId: string, convKey?: string): Promise<ChatActionResult>;
+  /** 本地存储目录（界面「存储位置」展示用） */
+  chatStoreInfo(): Promise<{ dir: string }>;
+  /** 订阅内核实时消息事件（SSE），落盘后推送给渲染层 */
+  chatEventsStart(botId: string): Promise<{ ok: boolean; reason?: string }>;
+  chatEventsStop(): Promise<void>;
+  onChatMessage(cb: (m: ChatMessage) => void): () => void;
+  onChatEventStatus(cb: (s: ChatEventStatus) => void): () => void;
+}
+
+/* ============================ v3 扩展模型 ============================ */
+
+export type TaskKind = 'bot' | 'component' | 'remote' | 'system';
+export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+/** 后台任务（跨页面任务队列）。 */
+export interface TaskRecord {
+  id: string;
+  title: string;
+  kind: TaskKind;
+  status: TaskStatus;
+  detail?: string;
+  progress?: number;
+  instanceId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** SSH 服务器档案；密码/私钥口令不落盘。 */
+export interface RemoteProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: 'password' | 'key';
+  privateKeyPath?: string;
+  note?: string;
+  /** 首次连接后记录的主机指纹；再连时不一致会拒绝 */
+  knownFingerprint?: string;
+  createdAt: number;
+}
+
+export interface FrameworkInfo {
+  id: string;
+  name: string;
+  summary: string;
+  available: boolean;
+  entry: string;
+  version: string;
+  docs: string;
+}
+
+export interface BotConnectClient {
+  name?: string;
+  url: string;
+  token?: string;
+}
+
+export interface BotConnectServer {
+  name?: string;
+  port: number;
+  token?: string;
+}
+
+export interface Bot {
+  id: string;
+  name: string;
+  uin: string;
+  backend: 'napcat' | 'snowcat' | 'snowluma';
+  /** 运行时根目录（一份运行时被多个 Bot 共用） */
+  runtimeRoot: string;
+  port?: number;
+  token?: string;
+  autoStart?: boolean;
+  connect: {
+    websocketClients: BotConnectClient[];
+    websocketServers: BotConnectServer[];
+  };
+  advanced: Record<string, unknown>;
+  createdAt: number;
+}
+
+export interface BotInput {
+  id?: string;
+  name?: string;
+  uin: string;
+  backend?: Bot['backend'];
+  runtimeRoot: string;
+  port?: number;
+  autoStart?: boolean;
+  connect?: Bot['connect'];
+  advanced?: Bot['advanced'];
+}
+
+/* --------------------- OneBot 11 接入点（B1：可读写） --------------------- */
+
+/**
+ * 接入点快照 = 内核真正读取的 `onebot11_<uin>.json` 的 `network` 段。
+ * `path` 一定回给界面：排障时用户要知道自己该去看哪个文件。
+ */
+export interface BotEndpointsView {
+  ok: boolean;
+  reason?: string;
+  path: string;
+  exists: boolean;
+  network: Partial<Record<EndpointKind, Array<Record<string, unknown>>>>;
+  /** mcpServers / plugins：只读展示 */
+  readonlyItems: Array<{ kind: string; index: number; name: string; detail: string }>;
+  /** 对外 N 路：enable 且目标有效（端口 / URL）的条数 */
+  counts: { enabled: number; total: number };
+  /** 本次写盘前的备份文件（`.bak.<时间戳>`） */
+  backupPath?: string;
+  /** 保存后这条记录在组内的下标 */
+  savedIndex?: number;
+}
+
+export interface BotEndpointMutation {
+  ok: boolean;
+  reason?: string;
+  /** 字段级错误：`{字段名: 中文原因}`，界面直接标在输入框下 */
+  errors?: Record<string, string>;
+  /** 每次都回最新快照，界面不用再拉一次 */
+  result?: BotEndpointsView;
+}
+
+export interface RemoteTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface RemoteInput {
+  id?: string;
+  name: string;
+  host: string;
+  port?: number;
+  username: string;
+  authMethod?: 'password' | 'key';
+  privateKeyPath?: string;
+  note?: string;
+  /** 首次连接后回填的主机指纹 */
+  knownFingerprint?: string;
+}
+
+export interface MetricsPoint {
+  t: number;
+  cpu: number;
+  mem: number;
+}
+
+export interface MetricsSnapshot {
+  cpu: number;
+  memPercent: number;
+  memUsed: number;
+  memTotal: number;
+  diskPercent: number | null;
+  diskUsed: number | null;
+  diskTotal: number | null;
+  uptime: number;
+  hostname: string;
+  platform: string;
+  cpuCount: number;
+  cpuModel: string;
+}
+
+export interface AppInfo {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+  arch: string;
+  dataDir: string;
+}
+
+export interface V3Snapshot {
+  metrics: MetricsSnapshot;
+  series: MetricsPoint[];
+  tasks: TaskRecord[];
+  remotes: RemoteProfile[];
+}
+
+/* ============================ 内嵌终端（P0） ============================ */
+
+export type TerminalCwdKind = 'bot' | 'logs' | 'home';
+
+export interface TerminalSession {
+  id: string;
+  title: string;
+  cwd: string;
+  alive: boolean;
+  exitCode: number | null;
+  createdAt: number;
+}
+
+/* ============================ OneBot 调试台（P0） ============================ */
+
+/** 一条可调用的 OneBot 11 Action（动作）定义。 */
+export interface OneBotActionDef {
+  /** 动作名，如 send_private_msg */
+  action: string;
+  /** 中文说明 */
+  label: string;
+  /** 参数字段定义（调试台据此渲染表单） */
+  fields: OneBotActionField[];
+}
+
+export interface OneBotActionField {
+  key: string;
+  label: string;
+  required: boolean;
+  hint?: string;
+  /** 默认值（可空） */
+  placeholder?: string;
+}
+
+/** 一次调试台调用请求。 */
+export interface OneBotDebugRequest {
+  botId: string;
+  action: string;
+  params: Record<string, unknown>;
+}
+
+/** 一次调用的结果（含回包原文 + 状态）。 */
+export interface OneBotDebugResult {
+  ok: boolean;
+  status: number | null;
+  body: string;
+  reason?: string;
+  elapsedMs: number;
+}
+
+/** 调试台连到内核接入点的目标信息（HTTP 地址 + 是否带 token）。 */
+export interface OneBotDebugTarget {
+  ok: boolean;
+  reason?: string;
+  /** 内核 HTTP 服务地址，如 http://127.0.0.1:3000 */
+  baseUrl?: string;
+  hasToken?: boolean;
+}
+
+/* ============================ 组件管理（v3.1） ============================ */
+
+export type ComponentKind = 'framework' | 'runtime' | 'static';
+
+export type ComponentAction = 'install' | 'update' | 'uninstall' | 'check';
+
+export type ComponentPhase =
+  | 'resolve' | 'download' | 'verify' | 'extract'
+  | 'backup' | 'install' | 'cleanup' | 'done' | 'error';
+
+/** 一个可管理组件的状态（检测结果 + 安装记录合并）。 */
+export interface ManagedComponent {
+  id: string;
+  name: string;
+  kind: ComponentKind;
+  summary: string;
+  installed: boolean;
+  version: string;
+  path: string;
+  /** 该组件是否支持从来源安装 */
+  installable: boolean;
+  /** 是否由本应用安装（有文件清单，可安全卸载） */
+  removable: boolean;
+  /** 安装时覆盖过旧文件 → 可以回滚到安装前 */
+  backupAvailable?: boolean;
+  /** 已安装记录的来源描述 */
+  sourceLabel?: string;
+  installedAt?: number;
+  /** 已记录的更新目标版本（checkSource 之后填） */
+  latest?: string;
+  updateAvailable?: boolean;
+  /** 为什么不能操作 / 检测说明 */
+  note?: string;
+  /** QQ 等外部组件：卸载入口 */
+  uninstaller?: string;
+}
+
+/** 一个安装来源的探测结果。 */
+export interface ComponentSource {
+  id: string;
+  kind: 'github' | 'url' | 'local';
+  label: string;
+  detail: string;
+  available: boolean;
+  latest: string;
+  /** 可直接下载的地址（自动源探测到时给出） */
+  sourceUrl?: string;
+  /** 不可用时的原因 */
+  reason?: string;
+}
+
+/** 安装请求。 */
+export interface ComponentInstallInput {
+  componentId: string;
+  source:
+    | { kind: 'archive'; path: string }
+    | { kind: 'folder'; path: string }
+    | { kind: 'url'; url: string; sha256?: string };
+  runtimeRoot?: string;
+}
+
+/** 安装/卸载进度事件。 */
+export interface ComponentProgress {
+  opId: string;
+  componentId: string;
+  action: ComponentAction;
+  phase: ComponentPhase;
+  percent: number;
+  message: string;
+}
+
+/** 「组件与更新」设置（三级来源里前两级的用户配置）。 */
+export interface UpdateSettings {
+  /** 本地包目录：放了 zip 就优先用它（离线/内网场景） */
+  localDir: string;
+  /** 自定义 URL 模板，可用 {id} 占位 */
+  customUrl: string;
+  /** 上次检查更新的时间；0 = 从未检查 */
+  lastCheckAt: number;
+}
+
+/** 本地包目录扫描结果（只读展示，证明真的扫到了）。 */
+export interface LocalPackageScan {
+  dir: string;
+  exists: boolean;
+  files: Array<{ name: string; size: number; path: string }>;
+}
+
+export interface ComponentOpResult {
+  ok: boolean;
+  reason?: string;
+  components?: ManagedComponent[];
+  backupDir?: string;
+}
+
+/* ============================ 远端部署（v3.2） ============================ */
+
+/** 连接时临时提供的凭据，不落盘。 */
+export interface RemoteSecret {
+  password?: string;
+  passphrase?: string;
+}
+
+/** 远端环境体检结果。 */
+export interface RemoteHostInfo {
+  ok: boolean;
+  message: string;
+  os?: string;
+  kernel?: string;
+  arch?: string;
+  node?: string;
+  docker?: string;
+  unzip?: string;
+  python?: string;
+  user?: string;
+  home?: string;
+  diskFreeGb?: number;
+  fingerprint?: string;
+}
+
+export type RemotePhase = 'connect' | 'probe' | 'upload' | 'extract' | 'start' | 'done' | 'error';
+
+export interface RemoteProgress {
+  opId: string;
+  remoteId: string;
+  phase: RemotePhase;
+  percent: number;
+  message: string;
+}
+
+export interface RemoteDeployInput {
+  opId: string;
+  id: string;
+  secret?: RemoteSecret;
+  /** 本地运行时压缩包（zip） */
+  archivePath: string;
+  /** 远端目标目录，留空用 ~/napcat-base/<档案名> */
+  remoteDir?: string;
+  /** 上传完是否立刻启动 */
+  start?: boolean;
+  /** 启动命令，默认 node napcat.mjs */
+  startCommand?: string;
+}
+
+export interface RemoteDeployResult {
+  ok: boolean;
+  reason?: string;
+  remoteDir?: string;
+  log?: string;
+  host?: RemoteHostInfo;
+}
+
+/* ---------------------------- 远端运行时控制 ---------------------------- */
+
+export type RemoteRunState = 'running' | 'stopped' | 'missing' | 'unknown';
+
+export interface RemoteRuntimeStatus {
+  ok: boolean;
+  state: RemoteRunState;
+  dir: string;
+  message: string;
+  pid?: number;
+  uptime?: string;
+  logSize?: number;
+  lastLog?: string;
+}
+
+/** 本机记录的「某台远端部署到哪个目录」。 */
+export interface RemoteBotRecord {
+  profileId: string;
+  dir: string;
+  startCommand: string;
+  deployedAt: number;
+  lastActionAt?: number;
+}
+
+export interface RemoteControlResult {
+  ok: boolean;
+  reason?: string;
+  status?: RemoteRuntimeStatus;
+}
+
+export interface RemoteLogsResult {
+  ok: boolean;
+  text: string;
+  reason?: string;
+}
+
+/* ============================ 聊天工作台（P1） ============================ */
+
+/** 会话类型：群聊 / 私聊。 */
+export type ChatConvKind = 'group' | 'private';
+
+/**
+ * 会话唯一键，形如 `group:123456` / `private:10001`。
+ * 由 chat-normalize.ts 的 convKey() 统一生成，禁止渲染层自行拼字符串。
+ */
+export interface ChatConversation {
+  key: string;
+  kind: ChatConvKind;
+  /** 群号或对方 QQ 号 */
+  targetId: number;
+  name: string;
+  /** 群人数（私聊无此字段） */
+  memberCount?: number;
+  /** 最近一条消息的文本摘要（来自本地存储，可空） */
+  lastMessage?: string;
+  lastAt?: number;
+  /** 本地未读数（P1 只做展示，不做复杂已读同步） */
+  unread?: number;
+}
+
+/** 结构化消息段（CQ 码 / 数组消息归一化后的结果）。 */
+export interface ChatSegment {
+  type: 'text' | 'at' | 'image' | 'record' | 'face' | 'reply' | 'forward' | 'json' | 'xml' | 'other';
+  /** 展示用文本（富媒体段为占位符，如 [图片]） */
+  text: string;
+  /** 原始 data（at 的 qq、image 的 file 等），供将来富媒体渲染 */
+  data?: Record<string, unknown>;
+}
+
+/** 一条聊天消息（本地存储与界面共用的统一模型）。 */
+export interface ChatMessage {
+  /** 本地唯一 id：`<botId>:<messageId>` 或事件去重后生成的 id */
+  id: string;
+  botId: string;
+  convKey: string;
+  kind: ChatConvKind;
+  /** OneBot message_id（撤回 / 回复 / 去重依据）；事件可能缺失 */
+  messageId: number | null;
+  /** 发送者 QQ 号；自己发送时为登录号 */
+  userId: number;
+  /** 是否自己发送（self_id 对比，或 send_msg 回包标记） */
+  self: boolean;
+  senderName: string;
+  /** 群名片（群消息 sender.card 优先） */
+  senderCard?: string;
+  /** 归一化后的消息段 */
+  segments: ChatSegment[];
+  /** 展示文本（segments 的 text 拼接） */
+  text: string;
+  /** 原始消息（CQ 字符串或数组 JSON），调试用 */
+  raw: string;
+  /** 秒级时间戳 */
+  time: number;
+  /** 是否已被撤回 */
+  recalled?: boolean;
+  /** 被回复的 message_id */
+  replyTo?: number;
+}
+
+export interface ChatConversationList {
+  ok: boolean;
+  reason?: string;
+  conversations: ChatConversation[];
+  /** 内核不支持某个列表接口时的降级说明 */
+  warnings?: string[];
+}
+
+export interface ChatHistoryResult {
+  ok: boolean;
+  reason?: string;
+  messages: ChatMessage[];
+  /** 内核补拉是否成功（false 时只回了本地记录） */
+  kernelSynced?: boolean;
+}
+
+export interface ChatSendResult {
+  ok: boolean;
+  reason?: string;
+  message?: ChatMessage;
+}
+
+export interface ChatActionResult {
+  ok: boolean;
+  reason?: string;
+  /** 受影响的 message_id（撤回时回带） */
+  messageId?: number;
+}
+
+export interface ChatForwardNode {
+  senderName: string;
+  userId: number;
+  text: string;
+  time: number;
+}
+
+export interface ChatForwardResult {
+  ok: boolean;
+  reason?: string;
+  nodes?: ChatForwardNode[];
+}
+
+export interface ChatSearchResult {
+  ok: boolean;
+  reason?: string;
+  messages: ChatMessage[];
+}
+
+/** 实时事件流连接状态（界面状态灯）。 */
+export interface ChatEventStatus {
+  on: boolean;
+  text: string;
+}

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "bots": [
+    {
+      "id": "bot_builtin-snowcat-01",
+      "name": "SnowCat-QQ",
+      "uin": "2129440169",
+      "backend": "napcat",
+      "runtimeRoot": "Q:\\机器人\\bot\\SnowCat.Portable\\SnowCat.9.9.37-54395.Shell",
+      "port": 6099,
+      "token": "7ff20b9c89958828",
+      "autoStart": false,
+      "connect": {
+        "websocketClients": [
+          {
+            "name": "ws-client-1",
+            "url": "ws://127.0.0.1:6199/ws",
+            "token": ""
+          }
+        ],
+        "websocketServers": []
+      },
+      "advanced": {},
+      "createdAt": 1795596254305
+    }
+  ]
+}

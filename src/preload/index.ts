@@ -1,0 +1,172 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ShellApi } from '../shared/types';
+
+const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
+  ipcRenderer.invoke(channel, ...args) as Promise<T>;
+
+const subscribe = <T>(channel: string, cb: (payload: T) => void): (() => void) => {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T): void => cb(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+const api: ShellApi = {
+  getConfig: () => invoke('config:get'),
+  saveSettings: (patch) => invoke('config:settings', patch),
+  addInstance: (input) => invoke('instance:add', input),
+  updateInstance: (id, patch) => invoke('instance:update', id, patch),
+  removeInstance: (id) => invoke('instance:remove', id),
+  addProfile: (input) => invoke('profile:add', input),
+  updateProfile: (key, patch) => invoke('profile:update', key, patch),
+  removeProfile: (key) => invoke('profile:remove', key),
+  duplicateProfile: (key) => invoke('profile:duplicate', key),
+  switchProfile: (key) => invoke('profile:switch', key),
+  setActiveInstance: (id) => invoke('instance:activate', id),
+
+  startDiscovery: () => invoke('discovery:start'),
+  cancelDiscovery: () => invoke('discovery:cancel'),
+  getCandidates: () => invoke('discovery:candidates'),
+  addFromCandidate: (key) => invoke('discovery:addFrom', key),
+
+  getStatus: () => invoke('status:get'),
+  refreshStatus: () => invoke('status:refresh'),
+  getLogs: () => invoke('logs:get'),
+  clearLogs: () => invoke('logs:clear'),
+  copyText: (text) => invoke('clipboard:write', text),
+  action: (name, instanceId) => invoke('action', name, instanceId),
+
+  openFolder: (kind) => invoke('folder:open', kind),
+  browsePath: (kind, title) => invoke('dialog:browse', kind, title),
+  openExternal: (url) => invoke('external:open', url),
+  openWebUIExternal: (mode) => invoke('webui:external', mode),
+  setAutoStart: (enabled) => invoke('autostart:set', enabled),
+  components: () => invoke('components:list'),
+  getMaskedToken: (instanceId) => invoke('token:masked', instanceId),
+  copyToken: (instanceId) => invoke('token:copy', instanceId),
+  quickLoginUins: (instanceId) => invoke('uins:quick', instanceId),
+
+  webuiEnter: (route) => invoke('webui:enter', route),
+  webuiLeave: () => invoke('webui:leave'),
+  webuiNavigate: (route) => invoke('webui:navigate', route),
+  webuiGoBack: () => invoke('webui:back'),
+  webuiGoForward: () => invoke('webui:forward'),
+  webuiReload: () => invoke('webui:reload'),
+  webuiSoftReload: () => invoke('webui:softReload'),
+  webuiBlur: () => invoke('webui:blur'),
+  webuiRetryAuth: () => invoke('webui:retryAuth'),
+  webuiOpenLogin: () => invoke('webui:openLogin'),
+  webuiGetInfo: () => invoke('webui:info'),
+  webuiCheckStatic: () => invoke('webui:checkStatic'),
+  webuiSubmitTotp: (code) => invoke('webui:totp', code),
+  webuiDismissBlank: () => invoke('webui:dismissBlank'),
+
+  windowMinimize: () => invoke('window:minimize'),
+  windowMaximize: () => invoke('window:maximize'),
+  windowClose: () => invoke('window:close'),
+  setActiveView: (view) => invoke('view:set', view),
+
+  onStatus: (cb) => subscribe('status:update', cb),
+  onLogs: (cb) => subscribe('log:append', cb),
+  onToast: (cb) => subscribe('toast', cb),
+  onWebUI: (cb) => subscribe('webui:update', cb),
+  onShortcut: (cb) => subscribe('shortcut', cb),
+  onTotpRequired: (cb) => subscribe('ui:totp', cb),
+  onExitCheck: (cb) => subscribe('ui:exitCheck', cb),
+  onViewChange: (cb) => subscribe('view:changed', cb),
+  onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
+  onConfigChange: (cb) => subscribe('config:changed', cb),
+  onDiscovery: (cb) => subscribe('discovery:progress', cb),
+
+  v3Snapshot: () => invoke('v3:snapshot'),
+  v3Tasks: () => invoke('v3:tasks'),
+  v3TaskAdd: (title, kind, detail) => invoke('v3:task:add', title, kind, detail),
+  v3TaskSetStatus: (id, status, detail) => invoke('v3:task:status', id, status, detail),
+  v3TasksClear: () => invoke('v3:task:clear'),
+  v3Remotes: () => invoke('v3:remotes'),
+  v3RemoteSave: (input) => invoke('v3:remote:save', input),
+  v3RemoteRemove: (id) => invoke('v3:remote:remove', id),
+  v3RemoteTest: (id) => invoke('v3:remote:test', id),
+  v3Info: () => invoke('v3:info'),
+
+  botsList: () => invoke('bots:list'),
+  botSave: (input) => invoke('bots:save', input),
+  botRemove: (id) => invoke('bots:remove', id),
+  botStart: (id) => invoke('bots:start', id),
+  botStop: (id) => invoke('bots:stop', id),
+  botActivate: (id) => invoke('bots:activate', id),
+  botsRunning: () => invoke('bots:running'),
+  frameworksList: (root) => invoke('frameworks:list', root),
+  botsStates: () => invoke('bots:states'),
+  botsPortFree: (port) => invoke('bots:portFree', port),
+  botAllocatePort: (start) => invoke('bots:allocatePort', start),
+  botLog: (id, lines) => invoke('bots:log', id, lines),
+  botDirs: (id) => invoke('bots:dirs', id),
+  botQuickLoginList: (id) => invoke('bots:quickLogin', id),
+  botLoginInfo: (id) => invoke('bots:loginInfo', id),
+  botSetQuickLogin: (id, uin) => invoke('bots:setQuickLogin', id, uin),
+  botEndpoints: (id) => invoke('bots:endpoints', id),
+  botEndpointCounts: () => invoke('bots:endpointCounts'),
+  botEndpointSave: (id, kind, index, item) => invoke('bots:endpointSave', id, kind, index, item),
+  botEndpointDelete: (id, kind, index) => invoke('bots:endpointDelete', id, kind, index),
+  botEndpointToggle: (id, kind, index, enable) => invoke('bots:endpointToggle', id, kind, index, enable),
+  onV3: (cb) => subscribe('v3:update', cb),
+
+  componentsManaged: (root) => invoke('components:managed', root),
+  componentSources: () => invoke('components:sources'),
+  componentCheck: (id) => invoke('components:check', id),
+  componentInstall: (input) => invoke('components:install', input),
+  componentUninstall: (id, root) => invoke('components:uninstall', id, root),
+  componentRestore: (id, root) => invoke('components:restore', id, root),
+  componentOpenBackup: (id) => invoke('components:backupDir', id),
+  componentOpenPath: (target) => invoke('components:openPath', target),
+  componentRoots: () => invoke('components:roots'),
+  componentSourceGet: (id) => invoke('components:sourceGet', id),
+  componentSourceSet: (id, url) => invoke('components:sourceSet', id, url),
+  componentUpdateSettings: () => invoke('components:updateSettings'),
+  componentSetUpdateSettings: (patch) => invoke('components:setUpdateSettings', patch),
+  componentLocalPackages: () => invoke('components:localPackages'),
+  onComponentProgress: (cb) => subscribe('component:progress', cb),
+
+  remoteCapability: () => invoke('remote:capability'),
+  remoteProbe: (id, secret) => invoke('remote:probe', id, secret),
+  remoteDeploy: (input) => invoke('remote:deploy', input),
+  remoteCancel: (opId) => invoke('remote:cancel', opId),
+  onRemoteProgress: (cb) => subscribe('remote:progress', cb),
+
+  remoteBotRecord: (profileId) => invoke('remote:bot:record', profileId),
+  remoteBotStatus: (profileId, dir, secret) => invoke('remote:bot:status', profileId, dir, secret),
+  remoteBotControl: (profileId, dir, action, secret) => invoke('remote:bot:control', profileId, dir, action, secret),
+  remoteBotLogs: (profileId, dir, lines, secret) => invoke('remote:bot:logs', profileId, dir, lines, secret),
+  remoteForget: (profileId) => invoke('remote:forget', profileId),
+
+  terminalList: () => invoke('terminal:list'),
+  terminalCreate: (kind, botId) => invoke('terminal:create', kind, botId),
+  terminalWrite: (id, data) => invoke('terminal:write', id, data),
+  terminalKill: (id) => invoke('terminal:kill', id),
+  onTerminalData: (cb) => subscribe('terminal:data', cb),
+  onTerminalExit: (cb) => subscribe('terminal:exit', cb),
+
+  onebotDebugActions: () => invoke('onebot:actions'),
+  onebotDebugTarget: (botId) => invoke('onebot:target', botId),
+  onebotDebugCall: (req) => invoke('onebot:call', req),
+  onebotDebugEventsStart: (botId) => invoke('onebot:eventsStart', botId),
+  onebotDebugEventsStop: () => invoke('onebot:eventsStop'),
+  onOnebotDebugEvent: (cb) => subscribe('onebot-debug:event', cb),
+
+  chatConversations: (botId) => invoke('chat:conversations', botId),
+  chatHistory: (botId, convKey, limit, fromKernel) => invoke('chat:history', botId, convKey, limit, fromKernel),
+  chatSend: (botId, convKey, text, replyTo, atUserId) => invoke('chat:send', botId, convKey, text, replyTo, atUserId),
+  chatRecall: (botId, messageId, convKey) => invoke('chat:recall', botId, messageId, convKey),
+  chatForward: (botId, messageId) => invoke('chat:forward', botId, messageId),
+  chatSearch: (botId, keyword, convKey, limit) => invoke('chat:search', botId, keyword, convKey, limit),
+  chatClear: (botId, convKey) => invoke('chat:clear', botId, convKey),
+  chatStoreInfo: () => invoke('chat:storeInfo'),
+  chatEventsStart: (botId) => invoke('chat:eventsStart', botId),
+  chatEventsStop: () => invoke('chat:eventsStop'),
+  onChatMessage: (cb) => subscribe('chat:message', cb),
+  onChatEventStatus: (cb) => subscribe('chat:status', cb)
+};
+
+contextBridge.exposeInMainWorld('shellApi', api);
+
+export type { ShellApi };
