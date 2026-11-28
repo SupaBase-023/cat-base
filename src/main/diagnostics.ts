@@ -6,6 +6,7 @@
  * - `compat-matrix.ts` / `runtime-health.ts`：纯逻辑，只读文件系统，可被审计脚本直接 require；
  * - 本文件：唯一依赖底座状态的地方（Bot 档案、运行时目录解析）。
  */
+import path from 'node:path';
 import type { CompatOverview, RuntimeHealth } from '../shared/types';
 import { getBot, listBots } from './bots';
 import { compatMatrix, detectQQVersion, evaluateCompat } from './compat-matrix';
@@ -44,6 +45,21 @@ export async function runtimeHealthForBot(botId: string): Promise<RuntimeHealth>
 /** 对指定运行时目录 + 运行端做体检（不依赖 Bot 档案，组件页用）。 */
 export async function runtimeHealthAt(runtimeRoot: string, backend: BackendId): Promise<RuntimeHealth> {
   return inspectRuntimeAsync(runtimeRoot ?? '', backend);
+}
+
+/**
+ * 按运行时目录找 Bot 档案 id。
+ *
+ * 组件页的体检是「按目录」做的，补接入点却必须按 Bot（内核配置按 QQ 号分文件），
+ * 所以要把目录翻译回 Bot id；找不到就如实说「这个目录下没有 Bot 档案」。
+ */
+export function resolveBotIdForRoot(runtimeRoot: string): string | undefined {
+  if (!runtimeRoot) return undefined;
+  const norm = path.resolve(runtimeRoot).toLowerCase();
+  const hit = listBots().find(
+    (b) => b.runtimeRoot && path.resolve(b.runtimeRoot).toLowerCase() === norm
+  );
+  return hit?.id;
 }
 
 /** 兼容矩阵总览：没有指定目录时用当前实例 / 第一个 Bot 的运行时。 */

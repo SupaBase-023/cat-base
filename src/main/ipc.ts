@@ -33,7 +33,8 @@ import { describeFrameworks } from './frameworks';
 import {
   deleteBotEndpoint, endpointCounts, readBotEndpoints, saveBotEndpoint, toggleBotEndpoint
 } from './bot-endpoints';
-import { compatOverviewFor, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
+import { compatOverviewFor, resolveBotIdForRoot, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
+import { ensureCoreEndpoints } from './endpoint-doctor';
 import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
@@ -343,6 +344,12 @@ export function registerIpc(): void {
   ipcMain.handle('diagnostics:runtimeHealth', (_e, id: string) => runtimeHealthForBot(id));
   ipcMain.handle('diagnostics:runtimeHealthAt', (_e, root: string, backend: string) =>
     runtimeHealthAt(String(root ?? ''), (backend === 'snowcat' || backend === 'snowluma' ? backend : 'napcat') as 'napcat' | 'snowcat' | 'snowluma'));
+  ipcMain.handle('diagnostics:ensureEndpoints', (_e, botId: string, restart?: boolean, startIfStopped?: boolean) => {
+    // 允许传 Bot id，也允许传运行时目录（组件页是按目录体检的）
+    const raw = String(botId ?? '');
+    const id = getBot(raw) ? raw : (resolveBotIdForRoot(raw) ?? raw);
+    return ensureCoreEndpoints(id, { restart: restart !== false, startIfStopped: startIfStopped === true });
+  });
   ipcMain.handle('diagnostics:compatOverview', (_e, runtimeRoot?: string) => compatOverviewFor(runtimeRoot));
 
   /* --------------------- OneBot 11 接入点（B1：真实配置文件） --------------------- */

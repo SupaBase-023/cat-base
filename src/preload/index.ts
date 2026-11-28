@@ -107,6 +107,7 @@ const api: ShellApi = {
   runtimeHealth: (id) => invoke('diagnostics:runtimeHealth', id),
   compatOverview: (runtimeRoot) => invoke('diagnostics:compatOverview', runtimeRoot),
   runtimeHealthAt: (root, backend) => invoke('diagnostics:runtimeHealthAt', root, backend),
+  ensureEndpoints: (botId, restart, startIfStopped) => invoke('diagnostics:ensureEndpoints', botId, restart, startIfStopped),
   botEndpoints: (id) => invoke('bots:endpoints', id),
   botEndpointCounts: () => invoke('bots:endpointCounts'),
   botEndpointSave: (id, kind, index, item) => invoke('bots:endpointSave', id, kind, index, item),

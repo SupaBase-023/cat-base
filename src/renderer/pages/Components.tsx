@@ -340,6 +340,30 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
     }
   };
 
+  /** 一键补齐 HTTP action + SSE 接入点，并重启该 Bot 让配置生效。 */
+  const [fixing, setFixing] = useState(false);
+  const fixEndpoints = async (): Promise<void> => {
+    if (!root) { onToast('先选一个运行时目录', 'info'); return; }
+    setFixing(true);
+    try {
+      const r = await api.ensureEndpoints(root, true, true);
+      const added = r.items.filter((i) => i.created).map((i) => `${i.kind === 'httpServers' ? 'HTTP' : 'SSE'} :${i.port}`);
+      const kept = r.items.filter((i) => !i.created && !i.reason).map((i) => `${i.kind === 'httpServers' ? 'HTTP' : 'SSE'} :${i.port}`);
+      if (!r.ok) {
+        onToast(`补齐未完全成功：${r.reason ?? '未知原因'}`, 'err');
+      } else if (added.length === 0) {
+        onToast(`接入点本来就齐全${kept.length ? `（${kept.join('、')}）` : ''}，没有改动`, 'info');
+      } else {
+        onToast(`已补齐 ${added.join('、')}${r.restart?.reason ? `；${r.restart.reason}` : ''}`, 'ok');
+      }
+      await runHealth('snowcat');
+    } catch (e) {
+      onToast(`补齐失败：${(e as Error).message}`, 'err');
+    } finally {
+      setFixing(false);
+    }
+  };
+
   useEffect(() => {
     const off = api.onComponentProgress((p) => {
       setProgress((prev) => ({ ...prev, [p.componentId]: p }));
@@ -501,6 +525,17 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
                 {c.action ? <div className="tiny faint" style={{ marginLeft: 20 }}>→ {c.action}</div> : null}
               </div>
             ))}
+            {health.data.checks.some((c) => c.id === 'action-ep' || c.id === 'sse-ep') ? (
+              <div style={{ marginTop: 10 }}>
+                <button className="btn btn-sm btn-primary" disabled={fixing || !root} onClick={() => void fixEndpoints()}>
+                  {fixing ? '补齐中…' : '一键补齐 HTTP + SSE 接入点并重启该 Bot'}
+                </button>
+                <div className="tiny faint" style={{ marginTop: 6 }}>
+                  只补底座自己用的这两类接入点；反向 WS（下游框架连过来）不归这里管，不会擅自添加。
+                  内核只在启动时读一次 onebot11 配置，所以补完必须重启该 Bot。
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </Card>

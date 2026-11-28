@@ -92,7 +92,7 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 - [x] P2-0-3 编排层 + IPC/契约（`diagnostics.ts`、`types.ts`、`ipc.ts`、`preload/index.ts`）
 - [x] P2-0-4 组件页 UI（兼容矩阵卡片 + 体检结果展开）
 - [x] P2-0-5 审计 `scripts/audit-p20-compat.mjs`（A~H 段，含真机体检段）+ 接入 `npm test`
-- [ ] P2-0-6 一键补齐 HTTP action / SSE 接入点（**让 P1 聊天工作台在真机上可用**）
+- [x] P2-0-6 一键补齐 HTTP action / SSE 接入点 + 重启/启动该 Bot（**已在真机验证：action 三个接口全 200、SSE 收到真实事件帧**）
 - [ ] P2-0-7 SnowCat 源码包源（从 GitHub zipball 提取 `release-tools/build/*`）
 - [ ] P2-0-8 QQ 便携化一键脚本（解包官方安装包 → `SnowCat.<版本>.Shell`）
 
@@ -113,7 +113,7 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 | 项 | 现役值（2026-11-28 实测） | 旧文档值（已作废） |
 |---|---|---|
 | 路径 | `Q:\机器人\NapCat-Base-win-x64\resources\app.asar` | 同 |
-| 大小 | **10,669,930 B**（P2.0 打包后） | 7,361,555 B |
+| 大小 | **10,695,249 B**（P2.0-6 打包后） | 7,361,555 B |
 | SHA256 | `5CC9A5987CB96CEF69E007AE6CD5389C7AFA26303826C07468F06B955382BFE8` | `c63e6cf3…b9874` |
 | 渲染入口 | `index-BapTcDrs.js` | `index-CVYB7LV5.js` |
 

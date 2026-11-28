@@ -327,6 +327,24 @@ export interface RuntimeHealth {
   summary: string;
 }
 
+/** 「一键补齐接入点」的结果（P2-0-6） */
+export interface EnsureEndpointItem {
+  kind: 'httpServers' | 'httpSseServers';
+  name: string;
+  host: string;
+  port: number;
+  /** true = 这次新建的；false = 本来就有 / 失败 */
+  created: boolean;
+  reason?: string;
+}
+
+export interface EnsureEndpointsResult {
+  ok: boolean;
+  reason?: string;
+  items: EnsureEndpointItem[];
+  restart?: { attempted: boolean; ok: boolean; reason?: string };
+}
+
 /* ============================ preload API ============================ */
 
 export interface ShellApi {
@@ -446,6 +464,8 @@ export interface ShellApi {
   compatOverview(runtimeRoot?: string): Promise<CompatOverview>;
   /** 对指定运行时目录做体检（组件页用，不依赖 Bot 档案） */
   runtimeHealthAt(root: string, backend: BackendId): Promise<RuntimeHealth>;
+  /** 一键补齐 HTTP action + SSE 两条接入点，并重启该 Bot 让配置生效 */
+  ensureEndpoints(botId: string, restart?: boolean, startIfStopped?: boolean): Promise<EnsureEndpointsResult>;
 
   /* ---------------- OneBot 11 接入点（读 / 增 / 改 / 删 / 启停） ---------------- */
   /** 读 `<runtimeRoot>/config/onebot11_<uin>.json` 的 network（含只读的 mcpServers / plugins） */
