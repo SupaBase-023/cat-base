@@ -20,6 +20,7 @@ import type {
 import { extractZip } from './zip';
 import { findFramework, listFrameworks } from './frameworks';
 import { detectQQ, installQQ } from './qq-runtime';
+import { copyDir, resolveSnowcatPayload, snowcatGithubSource, snowcatRepoSource, stageRepoFiles } from './snowcat-source';
 import { botRunning, listBots } from './bots';
 import { getActiveInstance } from './config';
 import { logError, logOk, logWarn } from './log-tail';
@@ -549,6 +550,15 @@ export async function componentCheck(id: string): Promise<ComponentSource> {
   // 非 NapCat：本地/自定义源都没命中时，如实说「没有自动源」，别给一个假的可用地址
   if (local) return local;
   if (custom) return custom;
+  if (id === 'snowcat') {
+    // SnowCat 上游没有 Release 资产，真正的产物在仓库源码的 release-tools/ 里。
+    // 优先「按文件取」（只下要用的几个文件，快）；取不到再退回整包 zipball。
+    const repoSrc = await snowcatRepoSource();
+    if (repoSrc.available) return repoSrc;
+    const src = await snowcatGithubSource();
+    if (src.available) return src;
+    return withLocalHint(src);
+  }
   if (id === 'qq') {
     return {
       id: 'qq', kind: 'local', label: '本地安装包', available: true, latest: '',
@@ -580,8 +590,14 @@ export async function componentSources(): Promise<ComponentSource[]> {
   const customNap = await customSource('napcat');
   if (customNap) out.push(customNap);
   out.push(withLocalHint(await napcatGithubSource()));
+  const localSnow = localPackageFor('snowcat');
+  if (localSnow) out.push(localSnow);
+  const customSnow = await customSource('snowcat');
+  if (customSnow) out.push(customSnow);
+  out.push(await snowcatRepoSource());
+  out.push(await snowcatGithubSource());
   for (const d of listFrameworks()) {
-    if (d.id !== 'napcat') out.push(localSource(d.id, d.name));
+    if (d.id !== 'napcat' && d.id !== 'snowcat') out.push(localSource(d.id, d.name));
   }
   out.push(localSource('qq', 'QQ'));
   return out;
@@ -656,6 +672,21 @@ async function stageSource(
     return { dir, label: `本地压缩包 ${path.basename(input.path)}` };
   }
 
+  // repo-files：按文件从 GitHub 仓库取（只下 release-tools 里真正要的文件）
+  if (input.kind === 'repo-files') {
+    onProgress(10, '读取仓库文件清单…');
+    const dir = path.join(workDir, 'src');
+    const r = await stageRepoFiles(
+      { owner: input.owner, repo: input.repo, branch: input.branch },
+      dir,
+      (done, total, msg) => onProgress(10 + (done / total) * 45, msg)
+    );
+    return {
+      dir,
+      label: `GitHub 仓库文件 ${input.owner}/${input.repo}@${input.branch}（${r.files} 个文件）`
+    };
+  }
+
   // url
   if (!/^https?:\/\//i.test(input.url)) throw new Error('下载地址必须以 http:// 或 https:// 开头');
   onProgress(5, '连接下载源…');
@@ -704,7 +735,18 @@ export async function installComponent(input: ComponentInstallInput, onProgress:
     staged = await stageSource(input.source, workDir, onProgress);
 
     const pkg = packageRoot(staged.dir);
-    const entryRel = desc.entries.find((e) => fs.existsSync(path.join(pkg, e)));
+
+    // SnowCat：产物不在包根目录，而在 release-tools/ 里，要按映射表铺（改名 + 目录整体铺）。
+    const snowPlan = id === 'snowcat' ? resolveSnowcatPayload(pkg) : null;
+    if (snowPlan && snowPlan.missing.length > 0) {
+      return {
+        ok: false,
+        reason: `这个包不是 SnowCat 源码包：缺少 ${snowPlan.missing.join('、')}。`
+          + 'SnowCat 的自动源是 GitHub 源码包（release-tools/ 里带成品件），也可以直接选本地包目录'
+      };
+    }
+
+    const entryRel = snowPlan ? 'release-tools/build/napcat.mjs' : desc.entries.find((e) => fs.existsSync(path.join(pkg, e)));
     if (!entryRel) {
       const found = fs.readdirSync(pkg).slice(0, 8).join('、');
       return {
@@ -714,7 +756,7 @@ export async function installComponent(input: ComponentInstallInput, onProgress:
     }
 
     onProgress(62, '校验安装包…');
-    const rels = walk(pkg);
+    const rels = snowPlan ? snowPlan.files.map((f) => f.to) : walk(pkg);
     if (rels.length === 0) return { ok: false, reason: '安装包为空' };
     const version = readJsonVersion(pkg) || (desc.versionFile ? readVersionFile(path.join(pkg, desc.versionFile)) : '');
 
@@ -732,10 +774,25 @@ export async function installComponent(input: ComponentInstallInput, onProgress:
 
     onProgress(80, `写入 ${rels.length} 个文件…`);
     let done = 0;
-    for (const rel of rels) {
-      copyFile(path.join(pkg, rel), path.join(root, rel));
-      done++;
-      if (done % 25 === 0) onProgress(80 + (done / rels.length) * 14, `写入文件 ${done}/${rels.length}`);
+    if (snowPlan) {
+      // 按映射表逐条铺：文件直接复制，目录整体复制（零删除，只覆盖）
+      for (const f of snowPlan.files) {
+        const src = path.join(pkg, f.from);
+        const target = path.join(root, f.to);
+        if (f.isDir) copyDir(src, target);
+        else {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(src, target);
+        }
+        done++;
+        onProgress(80 + (done / rels.length) * 14, `写入 ${f.to}`);
+      }
+    } else {
+      for (const rel of rels) {
+        copyFile(path.join(pkg, rel), path.join(root, rel));
+        done++;
+        if (done % 25 === 0) onProgress(80 + (done / rels.length) * 14, `写入文件 ${done}/${rels.length}`);
+      }
     }
 
     store.items[id] = {

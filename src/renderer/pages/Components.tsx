@@ -39,11 +39,13 @@ interface RowProps {
   onOpen: () => void;
   /** 直接用探测到的本地包安装（走 {kind:'archive', path}） */
   onQuickLocal: (path: string) => void;
+  /** 从网络源（GitHub 源码包 / 直链）直接下载安装 */
+  onDownloadInstall: (url: string, repo?: { owner: string; repo: string; branch: string }) => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }
 
 function CompRow({
-  item, source, progress, onInstall, onUninstall, onRestore, onCheck, onOpen, onQuickLocal, onToast
+  item, source, progress, onInstall, onUninstall, onRestore, onCheck, onOpen, onQuickLocal, onDownloadInstall, onToast
 }: RowProps): JSX.Element {
   const [pending, setPending] = useState<null | 'uninstall' | 'restore'>(null);
   const busy = progress && (progress.phase !== 'done' && progress.phase !== 'error');
@@ -88,6 +90,22 @@ function CompRow({
                     用这个本地包安装
                   </button>
                 </div>
+              ) : null}
+              {(source.kind === 'github' || source.kind === 'url') && (source.sourceUrl || source.repo) ? (
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => onDownloadInstall(source.sourceUrl ?? '', source.repo)}
+                  >
+                    下载并安装
+                  </button>
+                  <span className="tiny faint" style={{ marginLeft: 8 }}>
+                    直接从 {source.label} 下载到运行时目录
+                  </span>
+                </div>
+              ) : null}
+              {source.reason ? (
+                <div className="tiny faint" style={{ marginTop: 6 }}>{source.reason}</div>
               ) : null}
             </div>
           ) : null}
@@ -411,6 +429,25 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
     reload();
   };
 
+  /** 从网络源下载并安装（GitHub 仓库文件 / 整包 zipball / 直链）。 */
+  const downloadInstall = async (
+    c: ManagedComponent,
+    url: string,
+    repo?: { owner: string; repo: string; branch: string }
+  ): Promise<void> => {
+    onToast(`正在从网络源下载 ${c.name}…`, 'info');
+    const source: ComponentInstallInput['source'] = repo
+      ? { kind: 'repo-files', owner: repo.owner, repo: repo.repo, branch: repo.branch }
+      : { kind: 'url', url };
+    const r = await api.componentInstall({
+      componentId: c.id,
+      source,
+      runtimeRoot: root || undefined
+    });
+    onToast(r.ok ? `${c.name} 已从网络源安装完成` : (r.reason ?? '安装失败'), r.ok ? 'ok' : 'err');
+    reload();
+  };
+
   const restore = async (c: ManagedComponent): Promise<void> => {
     const r = await api.componentRestore(c.id, root || undefined);
     if (r.ok) {
@@ -559,6 +596,7 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
               onCheck={() => void check(c.id)}
               onOpen={() => void api.componentOpenPath(c.path)}
               onQuickLocal={(p) => void quickLocal(c, p)}
+        onDownloadInstall={(u, rp) => void downloadInstall(c, u, rp)}
               onToast={onToast}
             />
           ))}
@@ -585,6 +623,7 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
               onCheck={() => void check(c.id)}
               onOpen={() => void api.componentOpenPath(c.path)}
               onQuickLocal={(p) => void quickLocal(c, p)}
+        onDownloadInstall={(u, rp) => void downloadInstall(c, u, rp)}
               onToast={onToast}
             />
           ))}

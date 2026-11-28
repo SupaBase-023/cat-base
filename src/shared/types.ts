@@ -834,6 +834,8 @@ export interface ComponentSource {
   latest: string;
   /** 可直接下载的地址（自动源探测到时给出） */
   sourceUrl?: string;
+  /** GitHub 仓库型来源：只下真正要的文件，比整包 zipball 快得多 */
+  repo?: { owner: string; repo: string; branch: string };
   /** 不可用时的原因 */
   reason?: string;
 }
@@ -844,7 +846,9 @@ export interface ComponentInstallInput {
   source:
     | { kind: 'archive'; path: string }
     | { kind: 'folder'; path: string }
-    | { kind: 'url'; url: string; sha256?: string };
+    | { kind: 'url'; url: string; sha256?: string }
+    /** 按文件从 GitHub 仓库取（只下 release-tools 里真正要的文件，比整包 zipball 快） */
+    | { kind: 'repo-files'; owner: string; repo: string; branch: string };
   runtimeRoot?: string;
 }
 
