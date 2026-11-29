@@ -331,6 +331,12 @@ export interface AppFrameworkInstance {
   reason?: string;
 }
 
+export interface FrameworkRuntimeCheck {
+  ok: boolean;
+  hint?: string;
+  venv?: string;
+}
+
 export interface AppFrameworkConnectResult {
   ok: boolean;
   /** 内核侧做了什么 */
@@ -526,6 +532,8 @@ export interface ShellApi {
   componentOpenPath(target: string): Promise<boolean>;
   /** 扫描应用端框架实例（NoneBot2 / AstrBot / …） */
   appFrameworksScan(root: string): Promise<AppFrameworkInstance[]>;
+  /** 检查框架实例的运行环境是否就绪（只读） */
+  appFrameworkRuntimeCheck(root: string, framework: AppFrameworkId): Promise<FrameworkRuntimeCheck>;
   /** 一键对接：把某只 Bot 的 OneBot 连接写进框架配置（内核侧接入点同步写好） */
   appFrameworkConnect(botId: string, instanceId: string): Promise<AppFrameworkConnectResult>;
   /** 官方 QQ 的最新版本与直链（官方 CDN 对脚本下载 403，只用于展示与浏览器打开） */

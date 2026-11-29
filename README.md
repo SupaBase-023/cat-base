@@ -1,5 +1,8 @@
 # NapCat Base · 通用桌面控制底座
 
+> **只想知道「现在能干什么、去哪点」→ 看 [`docs/现状.md`](docs/现状.md)（一页纸）。**
+> 本文件是技术说明；进度看 `docs/roadmap-对标NapCatDesktop.md`。
+
 一个**通用**的 NapCat 桌面外壳：Electron + React + TypeScript + Vite。它只负责「外壳」能力——多实例管理、自动发现、运行时选号、动态端口、内嵌完整 WebUI、托盘常驻与 Mecha HUD 视觉；内核功能一律交给 WebUI。
 
 > **定位铁律**：这是底座，不是专用控制台。**不绑定任何 QQ 号，不绑定任何下游产品**。`SnowCat` 只是内置的一个 Profile 预设名称，可编辑、复制、删除；它不是主题，也不是默认账号。

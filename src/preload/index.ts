@@ -125,6 +125,7 @@ const api: ShellApi = {
   componentOpenPath: (target) => invoke('components:openPath', target),
   componentQqOfficial: () => invoke('components:qqOfficial'),
   appFrameworksScan: (root) => invoke('appframeworks:scan', root),
+  appFrameworkRuntimeCheck: (root, framework) => invoke('appframeworks:runtimeCheck', root, framework),
   appFrameworkConnect: (botId, instanceId) => invoke('appframeworks:connect', botId, instanceId),
   componentRoots: () => invoke('components:roots'),
   componentSourceGet: (id) => invoke('components:sourceGet', id),

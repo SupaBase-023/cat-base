@@ -196,6 +196,89 @@ export function readCurrentConnection(spec: AppFrameworkSpec, root: string): One
   return undefined;
 }
 
+/**
+ * 框架运行环境的体检（只读，不改任何东西）。
+ *
+ * 为什么需要：真机验证时踩到 —— **只装 `nonebot2` 根本起不来**，
+ * 报错是 `ImportError: Please install FastAPI first to use this driver`，
+ * 要装 `nonebot2[fastapi]` 才行。这类坑不主动查出来，用户只能对着
+ * 一段 Python 栈回溯发懵。
+ */
+export interface FrameworkRuntimeCheck {
+  ok: boolean;
+  /** 缺什么 / 怎么装 */
+  hint?: string;
+  /** 找到的虚拟环境 */
+  venv?: string;
+}
+
+/** 找一个项目里的 Python 虚拟环境（Windows / Linux 都认）。 */
+export function findProjectVenv(root: string): string | undefined {
+  const candidates = [
+    path.join(root, '.venv'), path.join(root, 'venv'),
+    path.join(root, 'env'), path.join(root, '.env')
+  ];
+  for (const c of candidates) {
+    try {
+      if (!fs.existsSync(c)) continue;
+      const isDir = fs.statSync(c).isDirectory();
+      if (!isDir) continue;
+      // 里面要有 python 可执行文件才算 venv
+      const hasPy = fs.existsSync(path.join(c, 'Scripts', 'python.exe'))
+        || fs.existsSync(path.join(c, 'bin', 'python'))
+        || fs.existsSync(path.join(c, 'bin', 'python3'));
+      if (hasPy) return c;
+    } catch { /* ignore */ }
+  }
+  return undefined;
+}
+
+/** 虚拟环境里有没有装某个包（Windows 与 Linux 的 site-packages 路径都扫）。 */
+function venvHasPackage(venv: string, pkg: string): boolean {
+  const dirs = [
+    path.join(venv, 'Lib', 'site-packages'),
+    path.join(venv, 'lib')
+  ];
+  for (const d of dirs) {
+    try {
+      if (!fs.existsSync(d)) continue;
+      const entries = fs.readdirSync(d, { withFileTypes: true });
+      for (const e of entries) {
+        if (e.name === pkg) return true;
+        // python3.11 这样的子目录
+        if (e.isDirectory() && /^python3(\.\d+)?$/.test(e.name)) {
+          if (fs.existsSync(path.join(d, e.name, 'site-packages', pkg))) return true;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return false;
+}
+
+/** 检查框架实例的运行环境是否就绪。 */
+export function checkFrameworkRuntime(root: string, framework: AppFrameworkId): FrameworkRuntimeCheck {
+  if (framework === 'nonebot2' || framework === 'maibot') {
+    const venv = findProjectVenv(root);
+    if (!venv) {
+      return {
+        ok: false,
+        hint: '没找到虚拟环境（.venv / venv）。用 uv venv 或 python -m venv 建一个，'
+          + '再装 nonebot2[fastapi] —— 只装 nonebot2 起不来（缺 FastAPI driver）'
+      };
+    }
+    if (!venvHasPackage(venv, 'fastapi')) {
+      return {
+        ok: false,
+        venv,
+        hint: '虚拟环境里没有 fastapi。执行：pip install "nonebot2[fastapi]"'
+          + '（只装 nonebot2 会报 "Please install FastAPI first to use this driver"，起不来）'
+      };
+    }
+    return { ok: true, venv };
+  }
+  return { ok: true };
+}
+
 /* --------------------------- 配置读写（纯函数） --------------------------- */
 
 /** 读 `.env` 里的 `ONEBOT_WS_URLS`。 */

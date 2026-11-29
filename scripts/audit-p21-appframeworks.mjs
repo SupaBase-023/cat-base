@@ -184,6 +184,36 @@ console.log('\n[F] 内核侧：正向 WS 服务端要能写进 onebot11 配置')
   check('host 绑回环', srv[0]?.host === '127.0.0.1');
 }
 
+console.log('\n[G] 框架运行环境体检（真机踩过的坑：只装 nonebot2 起不来）');
+{
+  const root = path.join(tmp, 'venvcase');
+  const venv = path.join(root, '.venv');
+  fs.mkdirSync(path.join(venv, 'Scripts'), { recursive: true });
+  fs.writeFileSync(path.join(venv, 'Scripts', 'python.exe'), '', 'utf8');
+
+  const noPkg = af.checkFrameworkRuntime(root, 'nonebot2');
+  check('找到虚拟环境', noPkg.venv === venv, noPkg.venv);
+  check('缺 fastapi → 判定未就绪', noPkg.ok === false);
+  check('提示里点名 nonebot2[fastapi]', /nonebot2\[fastapi\]/.test(noPkg.hint ?? ''), noPkg.hint);
+
+  fs.mkdirSync(path.join(venv, 'Lib', 'site-packages', 'fastapi'), { recursive: true });
+  const withPkg = af.checkFrameworkRuntime(root, 'nonebot2');
+  check('装了 fastapi → 判定就绪', withPkg.ok === true, withPkg.hint);
+
+  const noVenv = af.checkFrameworkRuntime(path.join(tmp, 'nothing'), 'nonebot2');
+  check('没有虚拟环境 → 判定未就绪并给指引',
+    noVenv.ok === false && /venv/.test(noVenv.hint ?? ''), noVenv.hint);
+
+  // 真实项目（这台机器上真机验证时装的）
+  const realRoot = 'Q:\\机器人\\_real-nonebot';
+  if (fs.existsSync(realRoot)) {
+    const real = af.checkFrameworkRuntime(realRoot, 'nonebot2');
+    check('真机 NoneBot2 项目体检通过', real.ok === true, real.hint ?? '');
+  } else {
+    console.log('  INFO  本机没有真实 NoneBot2 项目，跳过真机体检');
+  }
+}
+
 console.log(`\n临时目录：${tmp}`);
 console.log(failed === 0 ? '\n全部通过（P2-1 应用端框架注册表与对接契约成立）✔' : `\n${failed} 项失败 ✘`);
 process.exitCode = failed === 0 ? 0 : 1;

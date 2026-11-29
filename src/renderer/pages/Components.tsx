@@ -212,6 +212,7 @@ function AppFrameworkCard({
   const [bots, setBots] = useState<Array<{ id: string; name: string; uin: string }>>([]);
   const [botId, setBotId] = useState('');
   const [busy, setBusy] = useState('');
+  const [runtime, setRuntime] = useState<Record<string, { ok: boolean; hint?: string }>>({});
 
   useEffect(() => { setScanRoot((cur) => cur || defaultRoot); }, [defaultRoot]);
   useEffect(() => {
@@ -227,6 +228,14 @@ function AppFrameworkCard({
     try {
       const found = await api.appFrameworksScan(scanRoot.trim());
       setList(found);
+      const checks: Record<string, { ok: boolean; hint?: string }> = {};
+      for (const inst of found) {
+        try {
+          const r = await api.appFrameworkRuntimeCheck(inst.root, inst.framework);
+          checks[inst.id] = { ok: r.ok, hint: r.hint };
+        } catch { /* 体检失败不阻断 */ }
+      }
+      setRuntime(checks);
       onToast(found.length > 0 ? `找到 ${found.length} 个框架实例` : '这个目录里没认出应用端框架', found.length > 0 ? 'ok' : 'info');
     } catch (e) {
       onToast(`扫描失败：${(e as Error).message}`, 'err');
@@ -291,6 +300,9 @@ function AppFrameworkCard({
                 <Dot state={inst.writable ? 'ok' : 'idle'} />
                 {inst.writable ? '可自动对接' : '需手动填'}
               </Chip>
+              {runtime[inst.id] && !runtime[inst.id].ok ? (
+                <Chip kind="warn"><Dot state="warn" />环境未就绪</Chip>
+              ) : null}
               <span className="tiny faint" style={{ flex: 1, minWidth: 160 }}>
                 {inst.root}
                 {inst.current?.url ? ` · 已连 ${inst.current.url}` : ''}
