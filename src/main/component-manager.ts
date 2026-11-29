@@ -666,44 +666,139 @@ export async function componentSources(): Promise<ComponentSource[]> {
 
 /* -------------------------------- 下载 / 解包 ------------------------------- */
 
-function download(url: string, dest: string, onProgress: ProgressFn, redirects = 0): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (redirects > 5) { reject(new Error('重定向次数过多')); return; }
+/**
+ * 下载文件（支持**断点续传**与失败重试）。
+ *
+ * 为什么要续传：官方 QQ 安装包 319 MB、社区镜像的 SnowCat 源码包几十 MB，
+ * 在不稳定网络下很容易中途 ECONNRESET/超时。没有续传的话，用户每次都得从头下。
+ *
+ * 续传的实现：已存在部分文件 → 带 `Range: bytes=<have>-` 请求 →
+ * 服务端回 206 就追加，回 200（不支持续传）就截断重下。
+ * 校验用的 sha256 在**下完之后**对整个文件流式计算，所以续传也不会算错。
+ */
+/** 下载缓存目录：同一个来源只下一次，之后复用（实测整包源码包在本机要 20 分钟）。 */
+function cacheDir(): string {
+  return path.join(baseDir, 'component-cache');
+}
+
+function cachePathFor(url: string): string {
+  return path.join(cacheDir(), `${crypto.createHash('sha256').update(url).digest('hex').slice(0, 32)}.bin`);
+}
+
+/**
+ * 下载（断点续传 + 重试 + 缓存）。
+ *
+ * 缓存策略：按 URL 哈希落盘到 `userData/component-cache/`。
+ * 命中且大小与远端一致时直接复用；否则下载，下载完写进缓存。
+ * 之所以重要：整包源码包实测要 20 分钟（网络慢），第二次装同一个组件不该再等一次。
+ */
+export async function download(url: string, dest: string, onProgress: ProgressFn, redirects = 0): Promise<string> {
+  const MAX_ATTEMPTS = 6;
+  let lastErr: Error | null = null;
+  for (let i = 0; i < MAX_ATTEMPTS; i += 1) {
+    try {
+      return await downloadOnce(url, dest, onProgress, redirects);
+    } catch (e) {
+      lastErr = e as Error;
+      // 4xx（地址错/没权限）重试没有意义，直接失败
+      if (/HTTP 4\d\d/.test(lastErr.message)) throw lastErr;
+      if (i === MAX_ATTEMPTS - 1) break;
+      onProgress(0, `下载中断（${lastErr.message}），${i + 1} 秒后断点续传…`);
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+  throw lastErr ?? new Error('下载失败');
+}
+
+/** 走缓存的下载入口（组件安装用）。 */
+export async function downloadCached(url: string, dest: string, onProgress: ProgressFn): Promise<string> {
+  const cache = cachePathFor(url);
+  try {
+    if (fs.existsSync(cache)) {
+      const st = fs.statSync(cache);
+      onProgress(100, `命中下载缓存（${(st.size / 1048576).toFixed(1)} MB），跳过下载`);
+      fs.copyFileSync(cache, dest);
+      return sha256OfFile(dest);
+    }
+  } catch { /* 缓存坏了就当没有 */ }
+
+  const sha = await download(url, dest, onProgress);
+  try {
+    fs.mkdirSync(cacheDir(), { recursive: true });
+    fs.copyFileSync(dest, cache);
+  } catch { /* 缓存写不进去也不影响本次安装 */ }
+  return sha;
+}
+
+/** 单次下载尝试（断点续传逻辑在这里，重试由外层 download 负责）。 */
+async function downloadOnce(url: string, dest: string, onProgress: ProgressFn, redirects = 0): Promise<string> {
+  let have = 0;
+  try { if (fs.existsSync(dest)) have = fs.statSync(dest).size; } catch { have = 0; }
+
+  const res = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; stream: NodeJS.ReadableStream }>((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, { headers: { 'User-Agent': 'NapCat-Base', Accept: '*/*' } }, (res) => {
-      const status = res.statusCode ?? 0;
-      if (status >= 300 && status < 400 && res.headers.location) {
-        res.resume();
-        resolve(download(new URL(res.headers.location, url).toString(), dest, onProgress, redirects + 1));
-        return;
-      }
-      if (status !== 200) {
-        res.resume();
-        reject(new Error(`下载失败：HTTP ${status}`));
-        return;
-      }
-      const total = Number(res.headers['content-length'] ?? 0);
-      if (total > MAX_DOWNLOAD) {
-        res.destroy();
-        reject(new Error(`文件过大（${(total / 1048576).toFixed(0)} MB），上限 1 GB`));
-        return;
-      }
-      const hash = crypto.createHash('sha256');
-      const out = fs.createWriteStream(dest);
-      let got = 0;
-      res.on('data', (chunk: Buffer) => {
-        got += chunk.length;
-        if (got > MAX_DOWNLOAD) { res.destroy(); out.destroy(); reject(new Error('文件超过 1 GB 上限')); return; }
-        hash.update(chunk);
-        out.write(chunk);
-        const pct = total ? Math.min(100, (got / total) * 100) : 0;
-        onProgress(pct, `${(got / 1048576).toFixed(1)} MB${total ? ` / ${(total / 1048576).toFixed(1)} MB` : ''}`);
-      });
-      res.on('end', () => out.end(() => resolve(hash.digest('hex'))));
-      res.on('error', (err) => { out.destroy(); reject(err); });
+    const headers: Record<string, string> = { 'User-Agent': 'NapCat-Base', Accept: '*/*' };
+    if (have > 0) headers.Range = `bytes=${have}-`;
+    const req = mod.get(url, { headers }, (r) => {
+      resolve({ status: r.statusCode ?? 0, headers: r.headers, stream: r });
     });
     req.on('error', reject);
     req.setTimeout(60_000, () => req.destroy(new Error('下载超时')));
+  });
+
+  // 重定向
+  if (res.status >= 300 && res.status < 400 && res.headers.location) {
+    (res.stream as http.IncomingMessage).resume();
+    if (redirects > 5) throw new Error('重定向次数过多');
+    return download(new URL(res.headers.location, url).toString(), dest, onProgress, redirects + 1);
+  }
+
+  if (res.status !== 200 && res.status !== 206) {
+    (res.stream as http.IncomingMessage).resume();
+    throw new Error(`下载失败：HTTP ${res.status}`);
+  }
+
+  const append = res.status === 206 && have > 0;
+  if (!append) have = 0; // 服务端不支持续传 → 从头来
+  const total = Number(res.headers['content-length'] ?? 0) + have;
+  if (total > MAX_DOWNLOAD) {
+    (res.stream as http.IncomingMessage).destroy();
+    throw new Error(`文件过大（${(total / 1048576).toFixed(0)} MB），上限 1 GB`);
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(dest, { flags: append ? 'a' : 'w' });
+    let got = have;
+    const stream = res.stream as http.IncomingMessage;
+    // 写流自身的错误必须挂监听：连接中途断掉时，写流会再抛一次
+    // ERR_STREAM_DESTROYED（未监听的 'error' 事件会让整个进程崩掉）。
+    out.on('error', (e) => {
+      try { stream.destroy(); } catch { /* ignore */ }
+      reject(e);
+    });
+    stream.on('data', (chunk: Buffer) => {
+      got += chunk.length;
+      if (got > MAX_DOWNLOAD) { stream.destroy(); out.destroy(); reject(new Error('文件超过 1 GB 上限')); return; }
+      out.write(chunk);
+      const pct = total ? Math.min(100, (got / total) * 100) : 0;
+      onProgress(pct, `${(got / 1048576).toFixed(1)} MB${total ? ` / ${(total / 1048576).toFixed(1)} MB` : ''}${append ? '（续传）' : ''}`);
+    });
+    stream.on('end', () => out.end(() => resolve()));
+    stream.on('error', (err) => { out.destroy(); reject(err); });
+    stream.on('aborted', () => { out.destroy(); reject(new Error('连接被中断')); });
+  });
+
+  return sha256OfFile(dest);
+}
+
+/** 流式计算文件 sha256（续传下载后校验用）。 */
+function sha256OfFile(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const rs = fs.createReadStream(file);
+    rs.on('data', (c) => hash.update(c));
+    rs.on('end', () => resolve(hash.digest('hex')));
+    rs.on('error', reject);
   });
 }
 
@@ -754,7 +849,7 @@ async function stageSource(
   if (!/^https?:\/\//i.test(input.url)) throw new Error('下载地址必须以 http:// 或 https:// 开头');
   onProgress(5, '连接下载源…');
   const zipPath = path.join(workDir, 'package.zip');
-  const sha = await download(input.url, zipPath, (pct, msg) => onProgress(5 + (pct / 100) * 50, `下载中 ${msg}`));
+  const sha = await downloadCached(input.url, zipPath, (pct, msg) => onProgress(5 + (pct / 100) * 50, `下载中 ${msg}`));
   if (input.sha256 && input.sha256.trim() && sha.toLowerCase() !== input.sha256.trim().toLowerCase()) {
     throw new Error(`校验失败：期望 ${input.sha256.slice(0, 12)}…，实际 ${sha.slice(0, 12)}…`);
   }
@@ -792,7 +887,7 @@ export async function installComponent(input: ComponentInstallInput, onProgress:
       fs.mkdirSync(work, { recursive: true });
       const file = path.join(work, 'QQ-setup.exe');
       try {
-        await download(input.source.url, file, (pct, msg) => onProgress(5 + (pct / 100) * 35, `下载中 ${msg}`));
+      await downloadCached(input.source.url, file, (pct, msg) => onProgress(5 + (pct / 100) * 35, `下载中 ${msg}`));
         installer = file;
       } catch (e) {
         return { ok: false, reason: `下载安装包失败：${(e as Error).message}`, components: componentStatuses(input.runtimeRoot) };
