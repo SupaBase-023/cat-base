@@ -35,6 +35,7 @@ import {
 } from './bot-endpoints';
 import { compatOverviewFor, resolveBotIdForRoot, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
 import { ensureCoreEndpoints } from './endpoint-doctor';
+import { fetchQqOfficialInfo } from './qq-portable';
 import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
@@ -406,6 +407,14 @@ export function registerIpc(): void {
   });
 
   ipcMain.handle('components:backupDir', (_e, id?: string) => { void shell.openPath(openBackupDir(id)); return true; });
+  ipcMain.handle('components:qqOfficial', async () => {
+    try {
+      const info = await fetchQqOfficialInfo();
+      return { version: info.version, updateDate: info.updateDate, x64Url: info.x64Url };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  });
   ipcMain.handle('components:openPath', (_e, target: string) => {
     if (!target || !fs.existsSync(target)) return false;
     void shell.openPath(fs.statSync(target).isDirectory() ? target : path.dirname(target));

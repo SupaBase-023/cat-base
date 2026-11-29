@@ -123,6 +123,7 @@ const api: ShellApi = {
   componentRestore: (id, root) => invoke('components:restore', id, root),
   componentOpenBackup: (id) => invoke('components:backupDir', id),
   componentOpenPath: (target) => invoke('components:openPath', target),
+  componentQqOfficial: () => invoke('components:qqOfficial'),
   componentRoots: () => invoke('components:roots'),
   componentSourceGet: (id) => invoke('components:sourceGet', id),
   componentSourceSet: (id, url) => invoke('components:sourceSet', id, url),

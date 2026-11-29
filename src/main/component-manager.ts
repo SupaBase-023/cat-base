@@ -21,6 +21,11 @@ import { extractZip } from './zip';
 import { findFramework, listFrameworks } from './frameworks';
 import { detectQQ, installQQ } from './qq-runtime';
 import { copyDir, resolveSnowcatPayload, snowcatGithubSource, snowcatRepoSource, stageRepoFiles } from './snowcat-source';
+import {
+  fetchQqMirrorAssets, fetchQqOfficialInfo, findSevenZip, makePortableQQ, sevenZipHint,
+  wingetAvailable, wingetDownloadQq, wingetQqVersion
+} from './qq-portable';
+export { fetchQqOfficialInfo } from './qq-portable';
 import { botRunning, listBots } from './bots';
 import { getActiveInstance } from './config';
 import { logError, logOk, logWarn } from './log-tail';
@@ -276,8 +281,26 @@ export function componentStatuses(runtimeRoot?: string): ManagedComponent[] {
     note: qq.found ? undefined : '未检测到 QQ NT：可指定本地安装包静默安装'
   });
 
-  const staticDir = root ? path.join(root, 'static') : '';
-  const staticOk = Boolean(staticDir && fs.existsSync(path.join(staticDir, 'index.html')));
+  const qqPortableRecord = store.items['qq-portable'];
+  const qqPortableExe = root ? path.join(root, 'QQ.exe') : '';
+  out.push({
+    id: 'qq-portable',
+    name: 'QQ 便携运行时',
+    kind: 'runtime',
+    summary: '把官方 QQ 安装包解成便携目录（QQ.exe 与注入件同级），注入式运行端直接用它',
+    installed: Boolean(root && fs.existsSync(qqPortableExe)),
+    version: qqPortableRecord?.version ?? (root && fs.existsSync(qqPortableExe) ? readVersionFile(path.join(root, 'versions', 'config.json')) : ''),
+    path: qqPortableExe,
+    installable: Boolean(root),
+    removable: false,
+    sourceLabel: qqPortableRecord?.sourceLabel,
+    installedAt: qqPortableRecord?.installedAt,
+    note: root
+      ? (fs.existsSync(qqPortableExe) ? undefined : '未检测到便携 QQ：可从官方安装包生成，或从社区镜像下载官方安装包后生成')
+      : '未选择运行时目录：先在「机器人」页添加运行时，或在此手动填写'
+  });
+
+  const staticDir = root ? path.join(root, 'static') : '';  const staticOk = Boolean(staticDir && fs.existsSync(path.join(staticDir, 'index.html')));
   out.push({
     id: 'static',
     name: 'WebUI 静态资源',
@@ -559,7 +582,44 @@ export async function componentCheck(id: string): Promise<ComponentSource> {
     if (src.available) return src;
     return withLocalHint(src);
   }
-  if (id === 'qq') {
+  if (id === 'qq-portable') {
+    // 便携 QQ 的来源：官方 CDN 对脚本下载 403，所以自动下载走「社区镜像里的官方安装包」；
+    // 官方直链仍然如实展示，让用户可以用浏览器自己下。
+    const seven = findSevenZip();
+    const official = await fetchQqOfficialInfo().catch(() => null);
+    const zipHint = seven ? '' : `；${sevenZipHint()}`;
+    const officialHint = official
+      ? `官方最新 ${official.version}（${official.updateDate}）`
+      : '未取到官方版本信息';
+
+    // 首选：winget（官方 CDN 对普通脚本请求 403，但 winget 能下，且 manifest 自带 SHA256 校验）
+    if (await wingetAvailable()) {
+      const wv = await wingetQqVersion();
+      return {
+        id, kind: 'winget', label: 'winget 官方安装包',
+        detail: `Tencent.QQ.NT${wv ? ` ${wv}` : ''} · 走 winget 官方清单下载（含 SHA256 校验）`,
+        available: true, latest: wv,
+        reason: `${officialHint}${zipHint}`
+      };
+    }
+
+    // 次选：社区镜像里的官方安装包（GitHub release 资产）
+    const mirrors = await fetchQqMirrorAssets().catch(() => []);
+    const asset = mirrors[0];
+    if (asset) {
+      return {
+        id, kind: 'url', label: '社区镜像 · 官方安装包',
+        detail: `${asset.name} · ${(asset.size / 1048576).toFixed(0)} MB · ${asset.tag}（与官方同名同版本，未做任何改动）`,
+        available: true, latest: asset.tag, sourceUrl: asset.url,
+        reason: `${officialHint}${zipHint}；本机没有 winget，改用社区镜像`
+      };
+    }
+    return {
+      id, kind: 'local', label: '本地安装包', available: true, latest: '',
+      detail: '选择官方 QQ 安装包（.exe），生成便携目录',
+      reason: `${officialHint}${zipHint}`
+    };
+  }  if (id === 'qq') {
     return {
       id: 'qq', kind: 'local', label: '本地安装包', available: true, latest: '',
       detail: '选择 QQ NT 的 .exe / .msi 安装包，静默安装'
@@ -600,6 +660,7 @@ export async function componentSources(): Promise<ComponentSource[]> {
     if (d.id !== 'napcat' && d.id !== 'snowcat') out.push(localSource(d.id, d.name));
   }
   out.push(localSource('qq', 'QQ'));
+  out.push(await componentCheck('qq-portable'));
   return out;
 }
 
@@ -688,6 +749,8 @@ async function stageSource(
   }
 
   // url
+  // url（winget 走的是另一条路，不会到这里）
+  if (input.kind !== 'url') throw new Error(`暂不支持的安装来源：${input.kind}`);
   if (!/^https?:\/\//i.test(input.url)) throw new Error('下载地址必须以 http:// 或 https:// 开头');
   onProgress(5, '连接下载源…');
   const zipPath = path.join(workDir, 'package.zip');
@@ -706,6 +769,53 @@ async function stageSource(
 
 export async function installComponent(input: ComponentInstallInput, onProgress: ProgressFn): Promise<ComponentOpResult> {
   const id = input.componentId;
+  if (id === 'qq-portable') {
+    // 便携化不是「复制文件」，而是「解包 + 组装」：单独一条路径。
+    const root = resolveRuntimeRoot(input.runtimeRoot);
+    if (!root) return { ok: false, reason: '未指定运行时目录：请先在「机器人」页添加运行时', components: componentStatuses(input.runtimeRoot) };
+    const busy = runningBotOn(root);
+    if (busy) return { ok: false, reason: `Bot「${busy}」正在运行，先停止再生成便携 QQ`, components: componentStatuses(input.runtimeRoot) };
+
+    let installer = '';
+    if (input.source.kind === 'archive') installer = input.source.path;
+    else if (input.source.kind === 'winget') {
+      // 官方 CDN 对普通脚本请求 403，但 winget 能下（manifest 自带 SHA256 校验）→ 官方且可靠
+      const cache = path.join(os.tmpdir(), `nb-qq-winget-${Date.now().toString(36)}-${process.pid}`);
+      const dl = await wingetDownloadQq(cache, input.source.version, (pct, msg) => onProgress(5 + (pct / 100) * 35, msg));
+      if (!dl.ok || !dl.path) {
+        return { ok: false, reason: dl.reason ?? 'winget 下载失败', components: componentStatuses(input.runtimeRoot) };
+      }
+      installer = dl.path;
+    } else if (input.source.kind === 'url') {
+      onProgress(5, '下载 QQ 安装包…（官方 CDN 对脚本下载 403，请用「社区镜像」来源）');
+      const work = path.join(os.tmpdir(), `nb-qq-dl-${Date.now().toString(36)}-${process.pid}`);
+      fs.mkdirSync(work, { recursive: true });
+      const file = path.join(work, 'QQ-setup.exe');
+      try {
+        await download(input.source.url, file, (pct, msg) => onProgress(5 + (pct / 100) * 35, `下载中 ${msg}`));
+        installer = file;
+      } catch (e) {
+        return { ok: false, reason: `下载安装包失败：${(e as Error).message}`, components: componentStatuses(input.runtimeRoot) };
+      }
+    } else {
+      return { ok: false, reason: 'QQ 便携化请选择本地安装包（.exe），或用「社区镜像」来源自动下载', components: componentStatuses(input.runtimeRoot) };
+    }
+
+    const r = await makePortableQQ(installer, root, (pct, msg) => onProgress(40 + (pct / 100) * 55, msg));
+    if (!r.ok) {
+      return { ok: false, reason: r.reason, components: componentStatuses(input.runtimeRoot) };
+    }
+    store.items['qq-portable'] = {
+      id: 'qq-portable',
+      version: r.version ?? '',
+      sourceLabel: input.source.kind === 'url' ? '社区镜像（官方安装包）' : path.basename(installer),
+      installedAt: Date.now(),
+      files: ['QQ.exe', 'versions']
+    };
+    persist();
+    logOk(`QQ 便携化完成：${r.version} → ${root}（${r.files} 个文件）`);
+    return { ok: true, components: componentStatuses(input.runtimeRoot) };
+  }
   if (id === 'qq') {
     if (input.source.kind !== 'archive') return { ok: false, reason: 'QQ 只支持选择本地安装包（.exe / .msi）' };
     onProgress(5, '准备安装 QQ…');

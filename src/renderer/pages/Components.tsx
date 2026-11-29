@@ -40,7 +40,7 @@ interface RowProps {
   /** 直接用探测到的本地包安装（走 {kind:'archive', path}） */
   onQuickLocal: (path: string) => void;
   /** 从网络源（GitHub 源码包 / 直链）直接下载安装 */
-  onDownloadInstall: (url: string, repo?: { owner: string; repo: string; branch: string }) => void;
+  onDownloadInstall: (source: ComponentSource) => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }
 
@@ -91,11 +91,11 @@ function CompRow({
                   </button>
                 </div>
               ) : null}
-              {(source.kind === 'github' || source.kind === 'url') && (source.sourceUrl || source.repo) ? (
+              {(source.kind === 'github' || source.kind === 'url' || source.kind === 'winget') && (source.sourceUrl || source.repo || source.kind === 'winget') ? (
                 <div style={{ marginTop: 8 }}>
                   <button
                     className="btn btn-sm btn-primary"
-                    onClick={() => onDownloadInstall(source.sourceUrl ?? '', source.repo)}
+                    onClick={() => onDownloadInstall(source)}
                   >
                     下载并安装
                   </button>
@@ -106,6 +106,9 @@ function CompRow({
               ) : null}
               {source.reason ? (
                 <div className="tiny faint" style={{ marginTop: 6 }}>{source.reason}</div>
+              ) : null}
+              {item.id === 'qq-portable' ? (
+                <QqPortableNote onToast={onToast} />
               ) : null}
             </div>
           ) : null}
@@ -154,6 +157,42 @@ function CompRow({
 
       {progress ? <ProgressBar p={progress} /> : null}
     </Card>
+  );
+}
+
+/**
+ * QQ 便携运行时卡片上的官方信息条。
+ *
+ * 官方 CDN（qqdl.gtimg.cn）对**脚本下载**返回 403，所以自动下载走「社区镜像里的官方安装包」；
+ * 官方直链仍然如实展示，用系统浏览器打开让用户自己下 —— 不假装能自动下载。
+ */
+function QqPortableNote({ onToast }: { onToast: Props['onToast'] }): JSX.Element {
+  const api = window.shellApi;
+  const [info, setInfo] = useState<{ version?: string; updateDate?: string; x64Url?: string; error?: string } | null>(null);
+
+  useEffect(() => {
+    void api.componentQqOfficial().then(setInfo).catch(() => setInfo({ error: '取不到官方版本信息' }));
+  }, [api]);
+
+  const open = async (): Promise<void> => {
+    if (!info?.x64Url) {
+      onToast(info?.error ?? '取不到官方下载地址', 'err');
+      return;
+    }
+    await api.openExternal(info.x64Url);
+    onToast('已在浏览器打开官方下载页（下载完回到这里选这个安装包即可）', 'info');
+  };
+
+  return (
+    <div className="tiny faint" style={{ marginTop: 8 }}>
+      {info?.error ? `官方版本信息：${info.error}` : `官方最新版本：${info?.version ?? '未知'}${info?.updateDate ? `（${info.updateDate}）` : ''}`}
+      <span style={{ marginLeft: 8 }}>
+        · 官方 CDN 对脚本下载返回 403，自动下载走社区镜像（同名同版本的官方安装包）
+      </span>
+      <div style={{ marginTop: 6 }}>
+        <button className="btn btn-sm btn-ghost" onClick={() => void open()}>用浏览器打开官方下载页</button>
+      </div>
+    </div>
   );
 }
 
@@ -430,15 +469,13 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
   };
 
   /** 从网络源下载并安装（GitHub 仓库文件 / 整包 zipball / 直链）。 */
-  const downloadInstall = async (
-    c: ManagedComponent,
-    url: string,
-    repo?: { owner: string; repo: string; branch: string }
-  ): Promise<void> => {
+  const downloadInstall = async (c: ManagedComponent, src: ComponentSource): Promise<void> => {
     onToast(`正在从网络源下载 ${c.name}…`, 'info');
-    const source: ComponentInstallInput['source'] = repo
-      ? { kind: 'repo-files', owner: repo.owner, repo: repo.repo, branch: repo.branch }
-      : { kind: 'url', url };
+    const source: ComponentInstallInput['source'] = src.repo
+      ? { kind: 'repo-files', owner: src.repo.owner, repo: src.repo.repo, branch: src.repo.branch }
+      : src.kind === 'winget'
+        ? { kind: 'winget', version: src.latest || undefined }
+        : { kind: 'url', url: src.sourceUrl ?? '' };
     const r = await api.componentInstall({
       componentId: c.id,
       source,
@@ -596,7 +633,7 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
               onCheck={() => void check(c.id)}
               onOpen={() => void api.componentOpenPath(c.path)}
               onQuickLocal={(p) => void quickLocal(c, p)}
-        onDownloadInstall={(u, rp) => void downloadInstall(c, u, rp)}
+        onDownloadInstall={(s) => void downloadInstall(c, s)}
               onToast={onToast}
             />
           ))}
@@ -623,7 +660,7 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
               onCheck={() => void check(c.id)}
               onOpen={() => void api.componentOpenPath(c.path)}
               onQuickLocal={(p) => void quickLocal(c, p)}
-        onDownloadInstall={(u, rp) => void downloadInstall(c, u, rp)}
+        onDownloadInstall={(s) => void downloadInstall(c, s)}
               onToast={onToast}
             />
           ))}

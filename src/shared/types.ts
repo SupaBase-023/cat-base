@@ -489,6 +489,8 @@ export interface ShellApi {
   componentRestore(componentId: string, runtimeRoot?: string): Promise<ComponentOpResult>;
   componentOpenBackup(componentId?: string): Promise<void>;
   componentOpenPath(target: string): Promise<boolean>;
+  /** 官方 QQ 的最新版本与直链（官方 CDN 对脚本下载 403，只用于展示与浏览器打开） */
+  componentQqOfficial(): Promise<{ version?: string; updateDate?: string; x64Url?: string; error?: string }>;
   /** 可选的运行根目录来源（已配置的 Bot 运行时） */
   componentRoots(): Promise<Array<{ path: string; label: string }>>;
   componentSourceGet(componentId: string): Promise<string>;
@@ -827,7 +829,7 @@ export interface ManagedComponent {
 /** 一个安装来源的探测结果。 */
 export interface ComponentSource {
   id: string;
-  kind: 'github' | 'url' | 'local';
+  kind: 'github' | 'url' | 'local' | 'winget';
   label: string;
   detail: string;
   available: boolean;
@@ -848,7 +850,9 @@ export interface ComponentInstallInput {
     | { kind: 'folder'; path: string }
     | { kind: 'url'; url: string; sha256?: string }
     /** 按文件从 GitHub 仓库取（只下 release-tools 里真正要的文件，比整包 zipball 快） */
-    | { kind: 'repo-files'; owner: string; repo: string; branch: string };
+    | { kind: 'repo-files'; owner: string; repo: string; branch: string }
+    /** 通过 winget 下载官方安装包（官方 CDN 对普通脚本请求 403，winget 可用） */
+    | { kind: 'winget'; version?: string };
   runtimeRoot?: string;
 }
 
