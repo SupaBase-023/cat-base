@@ -206,6 +206,35 @@ function writeBotConfig(bot: Bot): string {
     }
 
     network.websocketClients = clients;
+
+    // 正向 WS 服务端（框架来连内核）：同样合并写，绝不整段重建
+    const prevServers = Array.isArray(network.websocketServers)
+      ? (network.websocketServers as Array<Record<string, unknown>>)
+      : [];
+    const servers = prevServers.slice();
+    for (const s of bot.connect?.websocketServers ?? []) {
+      const port = Number(s.port);
+      if (!Number.isInteger(port) || port <= 0 || port > 65535) continue;
+      const hit = servers.findIndex((x) => Number(x.port) === port);
+      if (hit >= 0) {
+        // 同端口已存在：只补空 token，绝不覆盖用户手配的 token
+        if (!servers[hit].token && s.token) servers[hit].token = s.token;
+        continue;
+      }
+      servers.push({
+        name: s.name || `ws-server-${servers.length + 1}`,
+        enable: true,
+        host: '127.0.0.1',
+        port,
+        token: s.token ?? '',
+        reportSelfMessage: false,
+        messagePostFormat: 'array',
+        heartInterval: 30000,
+        enableForcePushEvent: true
+      });
+    }
+    network.websocketServers = servers;
+
     if (!Array.isArray(network.httpServers)) network.httpServers = [];
     if (!Array.isArray(network.httpClients)) network.httpClients = [];
     if (!Array.isArray(network.websocketServers)) network.websocketServers = [];

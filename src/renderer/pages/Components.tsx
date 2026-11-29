@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
-  AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, CompatOverview,
+  AppFrameworkInstance, AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, CompatOverview,
   InstanceView, ManagedComponent, RuntimeHealth, StatusSnapshot
 } from '../../shared/types';
 import { Card, Chip, Dot, Icon, Modal, PageHead, fmtTime } from '../ui';
@@ -193,6 +193,121 @@ function QqPortableNote({ onToast }: { onToast: Props['onToast'] }): JSX.Element
         <button className="btn btn-sm btn-ghost" onClick={() => void open()}>用浏览器打开官方下载页</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 应用端框架卡片（P2-1）：扫描目录里的框架实例，一键把某只 Bot 的 OneBot 连接对接上去。
+ *
+ * 「一键对接」会同时做两件事：内核侧在 onebot11 配置里加好接入点，框架侧把地址写进框架配置。
+ * 两边都要重启才生效，所以提示里会说清楚。
+ */
+function AppFrameworkCard({
+  defaultRoot, onToast
+}: { defaultRoot: string; onToast: Props['onToast'] }): JSX.Element {
+  const api = window.shellApi;
+  const [scanRoot, setScanRoot] = useState(defaultRoot);
+  const [list, setList] = useState<AppFrameworkInstance[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [bots, setBots] = useState<Array<{ id: string; name: string; uin: string }>>([]);
+  const [botId, setBotId] = useState('');
+  const [busy, setBusy] = useState('');
+
+  useEffect(() => { setScanRoot((cur) => cur || defaultRoot); }, [defaultRoot]);
+  useEffect(() => {
+    void api.botsList().then((list2) => {
+      setBots(list2.map((b) => ({ id: b.id, name: b.name, uin: b.uin })));
+      setBotId((cur) => cur || list2[0]?.id || '');
+    }).catch(() => undefined);
+  }, [api]);
+
+  const scan = async (): Promise<void> => {
+    if (!scanRoot.trim()) { onToast('先填应用端框架所在目录', 'info'); return; }
+    setScanning(true);
+    try {
+      const found = await api.appFrameworksScan(scanRoot.trim());
+      setList(found);
+      onToast(found.length > 0 ? `找到 ${found.length} 个框架实例` : '这个目录里没认出应用端框架', found.length > 0 ? 'ok' : 'info');
+    } catch (e) {
+      onToast(`扫描失败：${(e as Error).message}`, 'err');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const connect = async (inst: AppFrameworkInstance): Promise<void> => {
+    if (!botId) { onToast('先选一只 Bot', 'info'); return; }
+    setBusy(inst.id);
+    try {
+      const r = await api.appFrameworkConnect(botId, inst.id);
+      if (r.ok) {
+        onToast(`已对接：${r.kernel ?? ''}${r.framework ? `；${r.framework}` : ''}`, 'ok');
+      } else {
+        onToast(r.reason ?? '对接失败', 'err');
+      }
+      if (r.manual) {
+        onToast(`请手动改 ${r.manual.file}：${r.manual.snippet}`, 'info');
+      }
+    } catch (e) {
+      onToast(`对接失败：${(e as Error).message}`, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <Card className="comp-compat" style={{ marginTop: 14 }}>
+      <div className="section-head" style={{ marginBottom: 10 }}>
+        <span className="section-bar" />
+        <span className="section-title">应用端框架</span>
+        <span className="tiny faint" style={{ marginLeft: 'auto' }}>
+          NoneBot2 / AstrBot / MaiBot / Karin / Koishi / 云崽 · 一键对接 OneBot
+        </span>
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <input
+          className="input mono"
+          value={scanRoot}
+          onChange={(e) => setScanRoot(e.target.value)}
+          placeholder="应用端框架所在目录（会看它的下一层子目录）"
+          style={{ minWidth: 320, flex: 1 }}
+        />
+        {bots.length > 0 ? (
+          <select className="select" value={botId} onChange={(e) => setBotId(e.target.value)} style={{ minWidth: 180 }}>
+            {bots.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.uin}</option>)}
+          </select>
+        ) : null}
+        <button className="btn btn-sm" onClick={() => void scan()} disabled={scanning}>
+          {scanning ? '扫描中…' : '扫描框架'}
+        </button>
+      </div>
+
+      {list.length > 0 ? (
+        <div style={{ marginTop: 10 }}>
+          {list.map((inst) => (
+            <div key={inst.id} className="compat-row" style={{ marginTop: 6 }}>
+              <span className="strong" style={{ minWidth: 130 }}>{inst.name}</span>
+              <Chip kind={inst.writable ? 'ok' : 'plain'}>
+                <Dot state={inst.writable ? 'ok' : 'idle'} />
+                {inst.writable ? '可自动对接' : '需手动填'}
+              </Chip>
+              <span className="tiny faint" style={{ flex: 1, minWidth: 160 }}>
+                {inst.root}
+                {inst.current?.url ? ` · 已连 ${inst.current.url}` : ''}
+                {inst.current?.port ? ` · 已监听 ${inst.current.port}` : ''}
+                {inst.reason ? ` · ${inst.reason}` : ''}
+              </span>
+              <button className="btn btn-sm btn-primary" disabled={Boolean(busy)} onClick={() => void connect(inst)}>
+                {busy === inst.id ? '对接中…' : '一键对接'}
+              </button>
+            </div>
+          ))}
+          <div className="tiny faint" style={{ marginTop: 8 }}>
+            对接会同时改两处：内核的 onebot11 接入点与框架自己的配置；改完**两边都要重启**才生效。
+          </div>
+        </div>
+      ) : null}
+    </Card>
   );
 }
 
@@ -613,6 +728,8 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
           </div>
         ) : null}
       </Card>
+
+      <AppFrameworkCard defaultRoot={root} onToast={onToast} />
 
       <div className="section" style={{ marginTop: 14 }}>
         <div className="section-head">

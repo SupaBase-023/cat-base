@@ -36,6 +36,8 @@ import {
 import { compatOverviewFor, resolveBotIdForRoot, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
 import { ensureCoreEndpoints } from './endpoint-doctor';
 import { fetchQqOfficialInfo } from './qq-portable';
+import { scanAppFrameworks } from './app-frameworks';
+import { connectBotToFramework } from './app-framework-connect';
 import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
@@ -407,6 +409,9 @@ export function registerIpc(): void {
   });
 
   ipcMain.handle('components:backupDir', (_e, id?: string) => { void shell.openPath(openBackupDir(id)); return true; });
+  ipcMain.handle('appframeworks:scan', (_e, root: string) => scanAppFrameworks(String(root ?? '')));
+  ipcMain.handle('appframeworks:connect', (_e, botId: string, instanceId: string) =>
+    connectBotToFramework(String(botId ?? ''), String(instanceId ?? '')));
   ipcMain.handle('components:qqOfficial', async () => {
     try {
       const info = await fetchQqOfficialInfo();

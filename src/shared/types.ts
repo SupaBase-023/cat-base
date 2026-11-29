@@ -307,6 +307,41 @@ export interface CompatOverview {
 
 export type HealthCheckStatus = 'ok' | 'warn' | 'err' | 'skip';
 
+export type AppFrameworkId = 'nonebot2' | 'maibot' | 'astrbot' | 'karin' | 'koishi' | 'yunzai' | 'neobot';
+export type ConnectMode = 'forward-ws' | 'reverse-ws';
+
+export interface OneBotConnection {
+  /** 正向 WS：框架要连的地址 */
+  url?: string;
+  /** 反向 WS：框架要监听的地址与端口 */
+  host?: string;
+  port?: number;
+  token?: string;
+}
+
+export interface AppFrameworkInstance {
+  id: string;
+  framework: AppFrameworkId;
+  name: string;
+  root: string;
+  matched: string[];
+  current?: OneBotConnection;
+  configExists: boolean;
+  writable: boolean;
+  reason?: string;
+}
+
+export interface AppFrameworkConnectResult {
+  ok: boolean;
+  /** 内核侧做了什么 */
+  kernel?: string;
+  /** 框架侧做了什么 */
+  framework?: string;
+  /** 需要用户自己动手时给��说明 */
+  manual?: { file: string; snippet: string };
+  reason?: string;
+}
+
 export interface HealthCheck {
   id: string;
   label: string;
@@ -489,6 +524,10 @@ export interface ShellApi {
   componentRestore(componentId: string, runtimeRoot?: string): Promise<ComponentOpResult>;
   componentOpenBackup(componentId?: string): Promise<void>;
   componentOpenPath(target: string): Promise<boolean>;
+  /** 扫描应用端框架实例（NoneBot2 / AstrBot / …） */
+  appFrameworksScan(root: string): Promise<AppFrameworkInstance[]>;
+  /** 一键对接：把某只 Bot 的 OneBot 连接写进框架配置（内核侧接入点同步写好） */
+  appFrameworkConnect(botId: string, instanceId: string): Promise<AppFrameworkConnectResult>;
   /** 官方 QQ 的最新版本与直链（官方 CDN 对脚本下载 403，只用于展示与浏览器打开） */
   componentQqOfficial(): Promise<{ version?: string; updateDate?: string; x64Url?: string; error?: string }>;
   /** 可选的运行根目录来源（已配置的 Bot 运行时） */
