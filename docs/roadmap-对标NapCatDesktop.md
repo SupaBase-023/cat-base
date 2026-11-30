@@ -141,10 +141,12 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 | 项 | 现役值（2026-11-30 实测） | 旧文档值（已作废） |
 |---|---|---|
 | 路径 | `Q:\机器人\NapCat-Base-win-x64\resources\app.asar` | 同 |
-| 大小 | **10,934,327 B**（P2.2 打包后） | 7,361,555 B |
-| SHA256 | `C580D0DE054D121F38FCB0E8D01080246EEDB2AAB757F467527C8F58D2A97C33` | `c63e6cf3…b9874` |
-| 渲染入口 | `index-NYz2NWZa.js` | `index-CVYB7LV5.js` |
+| 大小 | **11,002,143 B**（P2.4 打包后） | 7,361,555 B |
+| SHA256 | `EC79002B29EAB6181AC6E5E001589278538782097BB0B3DF8569B8464F22ECCC` | `c63e6cf3…b9874` |
+| 渲染入口 | `index-Cb3Fh52T.js` | `index-CVYB7LV5.js` |
 
+> 历史：P2.4 打包前的现役产物是 10,934,327 B / sha `C580D0DE…A97C33`，
+> 已备份为 `app.asar.bak-P2.4-20261130`。备份链未覆盖任何历史备份。
 > 历史：P2.2 打包前的现役产物是 10,879,774 B / sha `2C5E1DBF…D398B`，
 > 已备份为 `app.asar.bak-P2.2-20261130`。备份链未覆盖任何历史备份。
 > 历史：P2.1c 打包前的现役产物是 10,836,155 B / sha `5CC9A598…82BFE8`，
@@ -318,6 +320,9 @@ QA 只读复验判定初版「不可交付」，核心是**协议层错误**而�
 | P2-2 拼接纯逻辑 | `src/shared/capture-stitch.ts` |
 | P2-2 截图页 / 覆盖层 | `src/renderer/pages/CapturePage.tsx`、`src/renderer/pages/CaptureOverlay.tsx` |
 | P2-2 审计脚本 | `scripts/audit-p22-capture.mjs` |
+| P2-4 附件纯逻辑 / 标注模型 | `src/main/chat-attachments.ts`、`src/shared/annotation-model.ts` |
+| P2-4 审计脚本 / 真机脚本 | `scripts/audit-p24-attachments.mjs`、`scripts/real-p24-attachments-check.mjs` |
+| P2-4 详细文档 | `docs/P2.4-聊天附件与截图并入聊天.md` |
 
 ---
 
