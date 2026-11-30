@@ -12,6 +12,7 @@
  * 用法：node scripts/real-p25-media-check.mjs [runtimeRoot]
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -70,8 +71,10 @@ function post(action, params = {}) {
 /* ---------------- 加载媒体模块 ---------------- */
 const media = require(path.join(ROOT, 'dist', 'main', 'chat-media.js'));
 // 白名单：userData + 运行时目录 + 内核缓存目录（与产品代码同口径）
+// 注意：落盘目录必须放在系统临时目录，不要污染项目根目录（会被误提交）
 const { defaultKernelCacheDirs } = media;
-media.initChatMedia(path.join(ROOT, '.tmp-media-check'), [
+const tmpUserData = path.join(os.tmpdir(), `p25-media-check-${process.pid}`);
+media.initChatMedia(tmpUserData, [
   RUNTIME, ...defaultKernelCacheDirs(RUNTIME)
 ]);
 

@@ -11,3 +11,7 @@ release/
 *.local
 .tmp/
 uploads/
+
+# 验证脚本产生的缓存目录（不是源码）
+.tmp-media-check/
+component-cache/
