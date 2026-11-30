@@ -1,0 +1,112 @@
+/**
+ * 发布 GitHub Release（用 Node fetch，避免 Windows 路径里的中文与 curl 的坑）。
+ *
+ * 用法：
+ *   node scripts/release-github.mjs --tag v1.0.0 --notes "..." [--file <路径> --name <资产名>]
+ *
+ * 凭证来源：git credential（系统里已有的 GitHub token，不落盘、不打印）。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+const ROOT = path.resolve(HERE, '..');
+
+const args = process.argv.slice(2);
+function arg(name, def = undefined) {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : def;
+}
+
+const REPO = process.env.RELEASE_REPO ?? 'SupaBase-023/cat-base';
+const TAG = arg('tag', 'v1.0.0');
+const NOTES = arg('notes', 'NapCat Base 发布');
+const FILE = arg('file');
+const ASSET_NAME = arg('name', 'cat-base-win-x64.asar');
+
+/** 从 git credential 取 token（不打印、不落盘）。 */
+function tokenFromGitCredential() {
+  const r = spawnSync('git', ['credential', 'fill'], {
+    input: 'protocol=https\nhost=github.com\n\n',
+    encoding: 'utf8'
+  });
+  const out = String(r.stdout ?? '');
+  const m = /^password=(.+)$/m.exec(out);
+  if (!m) throw new Error('拿不到 GitHub 凭证（git credential fill 无输出）');
+  return m[1].trim();
+}
+
+const token = tokenFromGitCredential();
+const H = {
+  Authorization: `Bearer ${token}`,
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': 'NapCat-Base'
+};
+const API = `https://api.github.com/repos/${REPO}`;
+
+async function api(pathname, options = {}) {
+  const res = await fetch(`${API}${pathname}`, { ...options, headers: { ...H, ...(options.headers ?? {}) } });
+  const text = await res.text();
+  let j = null;
+  try { j = JSON.parse(text); } catch { /* 非 JSON */ }
+  return { status: res.status, json: j, text };
+}
+
+/* ---------------- 1. 找到或创建 release ---------------- */
+const rels = await api('/releases');
+let release = rels.json?.find((r) => r.tag_name === TAG);
+if (!release) {
+  const created = await api('/releases', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag_name: TAG, name: TAG, body: NOTES, draft: false, prerelease: false })
+  });
+  if (created.status !== 201) {
+    console.error(`创建 release 失败：HTTP ${created.status} ${created.text.slice(0, 300)}`);
+    process.exit(1);
+  }
+  release = created.json;
+  console.log(`已创建 release ${TAG}（id=${release.id}）`);
+} else {
+  console.log(`已存在 release ${TAG}（id=${release.id}），资产 ${release.assets.length} 个`);
+}
+
+/* ---------------- 2. 上传资产 ---------------- */
+if (FILE) {
+  const existing = (release.assets ?? []).find((a) => a.name === ASSET_NAME);
+  if (existing) {
+    // 同名资产要删掉才能重新上传
+    await api(`/releases/assets/${existing.id}`, { method: 'DELETE' });
+    console.log(`已删除同名旧资产 ${ASSET_NAME}`);
+  }
+  const buf = fs.readFileSync(FILE);
+  // 注意：资产上传必须走 release.upload_url（uploads.github.com）。
+  // 用 api.github.com 的 POST assets 端点会返回 404。
+  const uploadUrl = String(release.upload_url ?? '').replace('{?name,label}', '');
+  const target = uploadUrl
+    ? `${uploadUrl}?name=${encodeURIComponent(ASSET_NAME)}`
+    : `${API}/releases/${release.id}/assets?name=${encodeURIComponent(ASSET_NAME)}`;
+  const res = await fetch(target, {
+    method: 'POST',
+    headers: { ...H, 'Content-Type': 'application/octet-stream' },
+    body: buf
+  });
+  const text = await res.text();
+  if (res.status !== 201) {
+    console.error(`上传资产失败：HTTP ${res.status} ${text.slice(0, 400)}`);
+    process.exit(1);
+  }
+  const asset = JSON.parse(text);
+  console.log(`已上传资产：${asset.name}（${asset.size} B）`);
+  console.log(`  digest: ${asset.digest ?? '(无)'}`);
+  console.log(`  下载直链: ${asset.browser_download_url}`);
+} else {
+  console.log('（未指定 --file，跳过资产上传）');
+}
+
+/* ---------------- 3. 汇总 ---------------- */
+const final = await api(`/releases/${release.id}`);
+console.log(`release ${final.json?.tag_name} 资产数=${final.json?.assets?.length ?? 0}`);
+console.log(`页面：${final.json?.html_url}`);

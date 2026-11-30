@@ -737,7 +737,13 @@ async function downloadOnce(url: string, dest: string, onProgress: ProgressFn, r
 
   const res = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; stream: NodeJS.ReadableStream }>((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http;
-    const headers: Record<string, string> = { 'User-Agent': 'NapCat-Base', Accept: '*/*' };
+    // GitHub 的资产 API 端点（/releases/assets/<id>）只有带
+    // `Accept: application/octet-stream` 才返回二进制，否则返回 JSON 元数据。
+    const isAssetApi = /\/releases\/assets\//.test(url);
+    const headers: Record<string, string> = {
+      'User-Agent': 'NapCat-Base',
+      Accept: isAssetApi ? 'application/octet-stream' : '*/*'
+    };
     if (have > 0) headers.Range = `bytes=${have}-`;
     const req = mod.get(url, { headers }, (r) => {
       resolve({ status: r.statusCode ?? 0, headers: r.headers, stream: r });

@@ -110,6 +110,27 @@ console.log('\n[B] 清单解析');
   check('B12 清单没有版本号时报错（不能显示「已是最新」）',
     r6.ok === false && /版本号/.test(r6.reason ?? ''),
     JSON.stringify(r6));
+
+  // GitHub Release：主地址用 API 资产端点（github.com 在部分网络不可达）
+  const gh2 = {
+    tag_name: 'v2.0.0',
+    assets: [{
+      id: 812719816,
+      name: 'cat-base-win-x64.asar',
+      browser_download_url: 'https://github.com/o/r/releases/download/v2.0.0/cat-base-win-x64.asar',
+      size: 1234,
+      digest: 'sha256:' + 'e'.repeat(64)
+    }]
+  };
+  const r7 = au.parseManifest(gh2, '1.0.0', 'o/r');
+  check('B13 主地址优先用 API 资产端点（github.com 可能不可达）',
+    r7.url === 'https://api.github.com/repos/o/r/releases/assets/812719816',
+    String(r7.url));
+  check('B14 备用地址是 browser_download_url',
+    r7.fallbackUrl === 'https://github.com/o/r/releases/download/v2.0.0/cat-base-win-x64.asar',
+    String(r7.fallbackUrl));
+  check('B15 API 资产端点在信任白名单内',
+    au.isTrustedUrl('https://api.github.com/repos/o/r/releases/assets/812719816') === true);
 }
 
 /* ------------------------------ C 段：URL 信任 ------------------------------ */
@@ -171,6 +192,14 @@ console.log('\n[D] 替换与回滚（真落盘）');
 /* ------------------------------ E 段：契约一致性 ------------------------------ */
 console.log('\n[E] 契约一致性');
 {
+  // 默认更新源：项目自己的 GitHub Releases，装好即用
+  check('E0a 有默认更新源（owner/repo）',
+    typeof au.DEFAULT_UPDATE_SOURCE?.repo === 'string' && au.DEFAULT_UPDATE_SOURCE.repo.includes('/'),
+    JSON.stringify(au.DEFAULT_UPDATE_SOURCE));
+  check('E0b 默认更新源带资产名匹配（避免选错平台包）',
+    typeof au.DEFAULT_UPDATE_SOURCE?.assetPattern === 'string' && au.DEFAULT_UPDATE_SOURCE.assetPattern.length > 0,
+    JSON.stringify(au.DEFAULT_UPDATE_SOURCE?.assetPattern));
+
   const typesSrc = fs.readFileSync(path.join(ROOT, 'src', 'shared', 'types.ts'), 'utf8');
   const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload', 'index.ts'), 'utf8');
   const ipcSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc.ts'), 'utf8');

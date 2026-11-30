@@ -41,6 +41,17 @@ appUpdateEvents.setMaxListeners(0);
 /** 允许的下载 host（防 IPC 篡改）。 */
 const ALLOWED_HOSTS = ['github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com', 'api.github.com'];
 
+/**
+ * 默认更新源：项目自己的 GitHub Releases。
+ *
+ * 用户不需要填任何东西就能用「检查更新」—— 装好即用。
+ * 想改的话在「设置 → 更新 → 应用自身更新」里填自己的仓库即可（覆盖默认值）。
+ */
+export const DEFAULT_UPDATE_SOURCE: UpdateSourceConfig = {
+  repo: 'SupaBase-023/cat-base',
+  assetPattern: 'win-x64'
+};
+
 export interface UpdateSourceConfig {
   /** GitHub 仓库 `owner/repo`（用官方 Releases） */
   repo?: string;
@@ -59,6 +70,8 @@ export interface UpdateCheckResult {
   publishedAt?: string;
   assetName?: string;
   url?: string;
+  /** 备用下载地址（GitHub API 资产端点）。 */
+  fallbackUrl?: string;
   size?: number;
   sha256?: string;
 }
@@ -93,16 +106,16 @@ export function initAppUpdate(dir: string): void {
 
 export function readUpdateSource(): UpdateSourceConfig {
   try {
-    if (!fs.existsSync(sourceFile)) return {};
+    if (!fs.existsSync(sourceFile)) return { ...DEFAULT_UPDATE_SOURCE };
     const raw = fs.readFileSync(sourceFile, 'utf8').replace(/^\uFEFF/, '');
     const j = JSON.parse(raw) as UpdateSourceConfig;
-    return {
-      ...(typeof j.repo === 'string' ? { repo: j.repo.trim() } : {}),
-      ...(typeof j.manifestUrl === 'string' ? { manifestUrl: j.manifestUrl.trim() } : {}),
-      ...(typeof j.assetPattern === 'string' ? { assetPattern: j.assetPattern.trim() } : {})
-    };
+    const out: UpdateSourceConfig = { ...DEFAULT_UPDATE_SOURCE };
+    if (typeof j.repo === 'string' && j.repo.trim()) out.repo = j.repo.trim();
+    if (typeof j.manifestUrl === 'string' && j.manifestUrl.trim()) out.manifestUrl = j.manifestUrl.trim();
+    if (typeof j.assetPattern === 'string' && j.assetPattern.trim()) out.assetPattern = j.assetPattern.trim();
+    return out;
   } catch {
-    return {};
+    return { ...DEFAULT_UPDATE_SOURCE };
   }
 }
 
@@ -164,7 +177,7 @@ interface RawManifest {
   digest?: string;
   size?: number;
   assetName?: string;
-  assets?: Array<{ name?: string; browser_download_url?: string; url?: string; size?: number; digest?: string }>;
+  assets?: Array<{ id?: number; name?: string; browser_download_url?: string; url?: string; size?: number; digest?: string }>;
 }
 
 /** 从 sha256:xxx 或纯 hex 里取出 64 位 hex。 */
@@ -175,8 +188,12 @@ export function extractSha256(raw: string | undefined): string | undefined {
   return m ? m[1].toLowerCase() : undefined;
 }
 
-/** 从 GitHub Release / 自定义清单里解析出可用的更新信息。 */
-export function parseManifest(raw: RawManifest, current: string): UpdateCheckResult {
+/**
+ * 从 GitHub Release / 自定义清单里解析出可用的更新信息。
+ *
+ * @param repoHint `owner/rerepo`，用于构造 GitHub API 资产端点作为备用下载地址。
+ */
+export function parseManifest(raw: RawManifest, current: string, repoHint?: string): UpdateCheckResult {
   const latest = String(raw.version ?? raw.tag_name ?? '').trim();
   if (!latest) return { ok: false, reason: '更新清单里没有版本号', current };
   if (compareVersions(latest, current) <= 0) {
@@ -190,18 +207,35 @@ export function parseManifest(raw: RawManifest, current: string): UpdateCheckRes
     if (/linux|darwin|macos|mac-|arm/.test(n)) return false;
     return n.includes('win');
   };
-  let hit: { name?: string; url?: string; size?: number; digest?: string } | null = null;
+  let hit: { name?: string; url?: string; size?: number; digest?: string; id?: number } | null = null;
   for (const a of assets) {
     const name = String(a?.name ?? '').toLowerCase();
     if (!name.endsWith('.asar') && !name.endsWith('.zip')) continue;
     if (pattern ? !name.includes(pattern.toLowerCase()) : !isWindowsAsset(name)) continue;
-    hit = { name: a.name, url: a.browser_download_url ?? a.url, size: a.size, digest: a.digest };
+    hit = {
+      name: a.name,
+      url: a.browser_download_url ?? a.url,
+      size: a.size,
+      digest: a.digest,
+      id: typeof a.id === 'number' ? a.id : undefined
+    };
     break;
   }
-  const directUrl = raw.url ?? raw.download_url ?? hit?.url;
+  // 直链来源优先级：资产的 browser_download_url → 清单的 download_url → 清单的 url。
+  // 注意：GitHub release 顶层的 `url` 是 **API 端点**（不是下载地址），不能优先用它。
+  const directUrl = hit?.url ?? raw.download_url ?? raw.url;
   if (!directUrl) {
     return { ok: false, reason: '更新清单里没有匹配当前平台的安装包（.asar / .zip）', current, latest };
   }
+  // 备用/首选地址：GitHub API 资产端点。
+  // 为什么要它：`github.com/releases/download/...` 在部分网络环境不可达（web 域被拦），
+  // 而 `api.github.com` 通常可达。API 端点同样返回同一份文件（会 302 到 CDN）。
+  // API 端点需要 `Accept: application/octet-stream`（下载器已按此特判）。
+  const apiUrl = repoHint && hit?.id
+    ? `https://api.github.com/repos/${repoHint}/releases/assets/${hit.id}`
+    : undefined;
+  const primary = apiUrl ?? directUrl;
+  const secondary = apiUrl ? directUrl : undefined;
   return {
     ok: true,
     current,
@@ -209,7 +243,8 @@ export function parseManifest(raw: RawManifest, current: string): UpdateCheckRes
     notes: raw.notes ?? raw.body ?? '',
     publishedAt: raw.published_at,
     assetName: raw.assetName ?? hit?.name,
-    url: directUrl,
+    url: primary,
+    ...(secondary ? { fallbackUrl: secondary } : {}),
     size: raw.size ?? hit?.size,
     sha256: extractSha256(raw.sha256 ?? raw.digest ?? hit?.digest)
   };
@@ -236,8 +271,18 @@ async function fetchJson(url: string): Promise<unknown> {
   return await res.json();
 }
 
+/** 当前应用版本。Electron 之外（如审计脚本）取不到时回落到 0.0.0。 */
+export function currentVersion(): string {
+  try {
+    const v = (app as { getVersion?: () => string } | undefined)?.getVersion?.();
+    return typeof v === 'string' && v ? v : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
 export async function checkAppUpdate(): Promise<UpdateCheckResult> {
-  const current = app.getVersion();
+  const current = currentVersion();
   const src = readUpdateSource();
   try {
     if (src.manifestUrl) {
@@ -253,7 +298,7 @@ export async function checkAppUpdate(): Promise<UpdateCheckResult> {
       }
       const url = `https://api.github.com/repos/${src.repo}/releases/latest`;
       const raw = await fetchJson(url);
-      return parseManifest(raw as RawManifest, current);
+      return parseManifest(raw as RawManifest, current, src.repo);
     }
     return { ok: false, reason: '还没配置更新源：去「设置 → 更新」填一个 GitHub 仓库（owner/repo）或清单地址', current };
   } catch (e) {
@@ -267,45 +312,55 @@ let downloadedFile = '';
 
 /** 下载更新包（断点续传 + 缓存复用）。 */
 export async function downloadAppUpdate(
-  url: string, sha256?: string
+  url: string, sha256?: string, fallbackUrl?: string
 ): Promise<{ ok: boolean; reason?: string; file?: string; bytes?: number }> {
-  if (!isTrustedUrl(url)) {
+  // 候选地址：主地址优先，备用地址兜底（github.com 不可达时用 API 端点）
+  const candidates = [url, fallbackUrl].filter(Boolean) as string[];
+  const trusted = candidates.filter((u) => isTrustedUrl(u));
+  if (trusted.length === 0) {
     return { ok: false, reason: '下载地址不受信任（必须是 https 且在允许名单内）' };
   }
   const dir = path.join(userDataDir, 'updates');
   fs.mkdirSync(dir, { recursive: true });
-  const name = path.basename(new URL(url).pathname) || 'update.asar';
-  const dest = path.join(dir, name);
-  try {
-    // downloadCached：断点续传 + 复用下载缓存，返回文件 sha256
-    const sha = await downloadCached(url, dest, (percent, message) => {
-      const st = statSafe(dest);
+
+  let lastReason = '';
+  for (const candidate of trusted) {
+    const name = path.basename(new URL(candidate).pathname) || 'update.asar';
+    const dest = path.join(dir, name);
+    try {
+      // downloadCached：断点续传 + 复用下载缓存，返回文件 sha256
+      const sha = await downloadCached(candidate, dest, (percent, message) => {
+        const st = statSafe(dest);
+        appUpdateEvents.emit('progress', {
+          received: st.size,
+          total: st.size,
+          percent: Math.min(99, Math.max(0, Math.round(percent))),
+          speed: 0,
+          message
+        } satisfies UpdateProgress);
+      });
+      const bytes = statSafe(dest).size;
+      if (bytes > 0 && bytes < 1024) {
+        // 太小的文件不可能是安装包 —— 删掉，别装出半个应用
+        try { fs.unlinkSync(dest); } catch { /* ignore */ }
+        lastReason = '下载的文件过小，可能不完整';
+        continue;
+      }
+      if (sha256 && sha && sha.toLowerCase() !== sha256.toLowerCase()) {
+        try { fs.unlinkSync(dest); } catch { /* ignore */ }
+        lastReason = `校验失败：期望 sha256 ${sha256.slice(0, 12)}…，实际 ${sha.slice(0, 12)}…`;
+        continue;
+      }
+      downloadedFile = dest;
       appUpdateEvents.emit('progress', {
-        received: st.size,
-        total: st.size,
-        percent: Math.min(99, Math.max(0, Math.round(percent))),
-        speed: 0,
-        message
+        received: bytes, total: bytes, percent: 100, speed: 0, message: '下载完成'
       } satisfies UpdateProgress);
-    });
-    const bytes = statSafe(dest).size;
-    if (bytes > 0 && bytes < 1024) {
-      // 太小的文件不可能是安装包 —— 删掉，别装出半个应用
-      try { fs.unlinkSync(dest); } catch { /* ignore */ }
-      return { ok: false, reason: '下载的文件过小，可能不完整' };
+      return { ok: true, file: dest, bytes };
+    } catch (e) {
+      lastReason = `下载失败：${(e as Error).message}`;
     }
-    if (sha256 && sha && sha.toLowerCase() !== sha256.toLowerCase()) {
-      try { fs.unlinkSync(dest); } catch { /* ignore */ }
-      return { ok: false, reason: `校验失败：期望 sha256 ${sha256.slice(0, 12)}…，实际 ${sha.slice(0, 12)}…` };
-    }
-    downloadedFile = dest;
-    appUpdateEvents.emit('progress', {
-      received: bytes, total: bytes, percent: 100, speed: 0, message: '下载完成'
-    } satisfies UpdateProgress);
-    return { ok: true, file: dest, bytes };
-  } catch (e) {
-    return { ok: false, reason: `下载失败：${(e as Error).message}` };
   }
+  return { ok: false, reason: lastReason || '下载失败' };
 }
 
 /** 取文件大小（不存在则 0）。 */
