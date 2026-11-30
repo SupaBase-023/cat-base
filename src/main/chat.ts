@@ -54,6 +54,18 @@ let activeConvKey = '';
 let pageWantsEvents = false;
 /** 后台接收是否开启（关掉窗口也收消息）。 */
 let backgroundReceive = false;
+/** 防撤回是否开启（内核撤回时保留本地已收到的原文）。 */
+let antiRecall = false;
+
+/** 开关防撤回（开启后本地不再标记撤回，保留原文）。 */
+export function setAntiRecall(enabled: boolean): void {
+  antiRecall = enabled;
+  logInfo(`聊天工作台：防撤回${enabled ? '已开启（撤回后保留本地原文）' : '已关闭'}`);
+}
+
+export function isAntiRecall(): boolean {
+  return antiRecall;
+}
 
 export function initChat(dir: string): void {
   storeDir = path.join(dir, 'chat');
@@ -519,13 +531,26 @@ function handleEventFrame(text: string, botId: string): void {
   }
   // 2) 撤回类 notice：本地打标记并推送一条 recalled 占位，让界面重载对应会话历史
   const recall = norm.normalizeRecall(parsed);
-  if (recall !== null && store.markRecalledAll(storeDir, botId, recall)) {
-    const stub: ChatMessage = {
-      id: `${botId}:recall:${recall}`, botId, convKey: '', kind: 'group',
-      messageId: recall, userId: 0, self: false, senderName: '', segments: [],
-      text: '', raw: '', time: Math.floor(Date.now() / 1000), recalled: true
-    };
-    chatEvents.emit('message', stub);
+  if (recall !== null) {
+    if (antiRecall) {
+      // 防撤回开启：保留本地已收到的原文，不标记撤回。
+      // 仍然推一条占位，让界面重载历史并显示「原文保留」。
+      const stub: ChatMessage = {
+        id: `${botId}:recall:${recall}`, botId, convKey: '', kind: 'group',
+        messageId: recall, userId: 0, self: false, senderName: '', segments: [],
+        text: '', raw: '', time: Math.floor(Date.now() / 1000), recalled: true
+      };
+      chatEvents.emit('message', stub);
+      return;
+    }
+    if (store.markRecalledAll(storeDir, botId, recall)) {
+      const stub: ChatMessage = {
+        id: `${botId}:recall:${recall}`, botId, convKey: '', kind: 'group',
+        messageId: recall, userId: 0, self: false, senderName: '', segments: [],
+        text: '', raw: '', time: Math.floor(Date.now() / 1000), recalled: true
+      };
+      chatEvents.emit('message', stub);
+    }
   }
 }
 

@@ -173,6 +173,17 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
     }
   };
 
+  /** 防撤回开关：撤回后保留本地原文。 */
+  const toggleAntiRecall = async (enabled: boolean): Promise<void> => {
+    try {
+      await window.shellApi.chatSetAntiRecall(enabled);
+      await onSave({ chatAntiRecall: enabled });
+      onToast(enabled ? '已开启防撤回（撤回后保留本地原文）' : '已关闭防撤回', 'ok');
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    }
+  };
+
   return (
     <div className="page">
       <PageHead eyebrow="SETTINGS" title="设置" desc="外观、窗口、运行与通知修改后请保存；数据页中目录与导入导出可即时操作。" />
@@ -373,6 +384,10 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
           <Row name="后台接收" hint="关掉窗口也持续订阅内核消息流；未读数会显示在标题栏与托盘图标旁">
             <Switch on={Boolean(settings?.chatBackgroundReceive)}
               onChange={(v) => void toggleBackground(v)} label="后台接收" />
+          </Row>
+          <Row name="防撤回" hint="别人撤回消息时，本地已收到的原文会保留下来（默认关闭）">
+            <Switch on={Boolean(settings?.chatAntiRecall)}
+              onChange={(v) => void toggleAntiRecall(v)} label="防撤回" />
           </Row>
           <Row name="离线提示" hint="内核或 WebUI 连接断开时提示">
             <span className="chip chip-ok">已启用</span>

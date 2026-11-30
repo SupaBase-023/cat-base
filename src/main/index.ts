@@ -20,7 +20,7 @@ import { initComponents } from './component-manager';
 import { initRemoteBots } from './remote-bot';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
-import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal } from './chat';
+import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal, setAntiRecall } from './chat';
 import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
 import {
@@ -195,6 +195,8 @@ function bootstrap(): void {
     const bg = setBackgroundReceive(true, getActiveBotId());
     if (!bg.ok) logWarn(`后台接收未能启动：${bg.reason ?? '未知原因'}`);
   }
+  // P2-8 防撤回：内核撤回时保留本地已收到的原文
+  if (getBundle().settings.chatAntiRecall) setAntiRecall(true);
   // 旧 Instance → Bot 档案的迁移只做一次：config.json 里 migrated=true 之后不再执行，
   // 否则用户删掉的旧实例会每次启动被重新「复活」成 Bot 档案。
   if (!isMigrated()) {

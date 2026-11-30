@@ -204,6 +204,7 @@ const api: ShellApi = {
   chatMarkRead: (convKey) => invoke('chat:markRead', convKey),
   chatSetActiveConv: (convKey) => invoke('chat:setActiveConv', convKey),
   chatSetBackground: (enabled) => invoke('chat:setBackground', enabled),
+  chatSetAntiRecall: (enabled) => invoke('chat:setAntiRecall', enabled),
   onChatUnread: (cb) => subscribe('chat:unread', cb),
 
   groupFilesList: (botId, convKey, folderId) => invoke('groupfiles:list', botId, convKey, folderId),

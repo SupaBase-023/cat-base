@@ -78,7 +78,7 @@ import {
   chatConversations, chatHistory, chatSend, chatRecall, chatForward, chatSearch,
   chatClear, chatStoreDir, startChatEvents, stopChatEvents,
   chatAttachBytes, chatPickFiles, chatMediaDataUrl, chatSaveImageAttachment,
-  chatUnread, chatUnreadTotal, chatMarkRead, chatSetActiveConv, setBackgroundReceive
+  chatUnread, chatUnreadTotal, chatMarkRead, chatSetActiveConv, setBackgroundReceive, setAntiRecall
 } from './chat';
 import {
   fetchChatMedia, pickMediaSource, defaultKernelCacheDirs, initChatMedia
@@ -727,6 +727,11 @@ export function registerIpc(): void {
     const r = setBackgroundReceive(Boolean(enabled), getActiveBotId());
     if (r.ok) saveSettings({ chatBackgroundReceive: Boolean(enabled) });
     return r;
+  });
+  ipcMain.handle('chat:setAntiRecall', (_e, enabled: boolean) => {
+    setAntiRecall(Boolean(enabled));
+    saveSettings({ chatAntiRecall: Boolean(enabled) });
+    return { ok: true };
   });
 
   /* ---- P2-4 附件（发图 / 发文件） ---- */

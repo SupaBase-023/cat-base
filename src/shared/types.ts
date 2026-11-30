@@ -151,6 +151,8 @@ export interface AppConfig {
   notificationsEnabled: boolean;
   /** 后台接收：关掉窗口也持续订阅内核事件流（聊天工作台） */
   chatBackgroundReceive?: boolean;
+  /** 防撤回：内核撤回消息时保留本地已收到的原文 */
+  chatAntiRecall?: boolean;
   /** 前端 localStorage 鉴权键名；留空表示仅请求头注入；禁止字面量 "token" */
   credentialKey: string;
   theme: 'dark' | 'light' | 'system' | 'cappuccino';
@@ -697,6 +699,8 @@ export interface ShellApi {
   chatSetActiveConv(convKey: string): Promise<void>;
   /** 开关后台接收（关掉窗口也收消息）。 */
   chatSetBackground(enabled: boolean): Promise<{ ok: boolean; reason?: string }>;
+  /** 开关防撤回（撤回后保留本地原文）。 */
+  chatSetAntiRecall(enabled: boolean): Promise<{ ok: boolean }>;
   /** 未读变化事件。 */
   onChatUnread(cb: (u: { unread: Record<string, number>; total: number }) => void): () => void;
 

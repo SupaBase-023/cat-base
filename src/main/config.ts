@@ -27,6 +27,8 @@ const defaultSettings = (): AppConfig => ({
   notificationsEnabled: true,
   // 后台接收默认关闭：订阅内核事件流会持续占用资源，用户显式开启才生效
   chatBackgroundReceive: false,
+  // 防撤回默认关闭（上游同款：默认关，用户显式开启）
+  chatAntiRecall: false,
   credentialKey: '',
   theme: 'dark',
   lastRoute: '/',
