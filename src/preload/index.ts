@@ -200,6 +200,11 @@ const api: ShellApi = {
   chatMediaSource: (data) => invoke('chat:mediaSource', data),
   chatSaveImageAttachment: (dataUrl, prefix) => invoke('chat:saveImageAttachment', dataUrl, prefix),
   onChatAttachmentAvailable: (cb) => subscribe('chat:attachment', cb),
+  chatUnread: () => invoke('chat:unread'),
+  chatMarkRead: (convKey) => invoke('chat:markRead', convKey),
+  chatSetActiveConv: (convKey) => invoke('chat:setActiveConv', convKey),
+  chatSetBackground: (enabled) => invoke('chat:setBackground', enabled),
+  onChatUnread: (cb) => subscribe('chat:unread', cb),
 
   groupFilesList: (botId, convKey, folderId) => invoke('groupfiles:list', botId, convKey, folderId),
   groupFilesUpload: (botId, convKey, filePath, name, folderId) => invoke('groupfiles:upload', botId, convKey, filePath, name, folderId),

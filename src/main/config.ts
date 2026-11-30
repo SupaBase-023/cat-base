@@ -25,6 +25,8 @@ const defaultSettings = (): AppConfig => ({
   autoStart: false,
   closeAction: 'tray',
   notificationsEnabled: true,
+  // 后台接收默认关闭：订阅内核事件流会持续占用资源，用户显式开启才生效
+  chatBackgroundReceive: false,
   credentialKey: '',
   theme: 'dark',
   lastRoute: '/',

@@ -149,6 +149,8 @@ export interface AppConfig {
   autoStart: boolean;
   closeAction: 'tray' | 'exit';
   notificationsEnabled: boolean;
+  /** 后台接收：关掉窗口也持续订阅内核事件流（聊天工作台） */
+  chatBackgroundReceive?: boolean;
   /** 前端 localStorage 鉴权键名；留空表示仅请求头注入；禁止字面量 "token" */
   credentialKey: string;
   theme: 'dark' | 'light' | 'system' | 'cappuccino';
@@ -684,6 +686,19 @@ export interface ShellApi {
 
   /** 截图完成时主进程推送（用于把截图插进聊天草稿）。 */
   onChatAttachmentAvailable(cb: (a: ChatAttachment) => void): () => void;
+
+  /* ---- P2-7 未读计数 / 后台接收 ---- */
+
+  /** 查询各会话未读数。 */
+  chatUnread(): Promise<{ unread: Record<string, number>; total: number }>;
+  /** 标记某会话已读（渲染层切到该会话时调用）。 */
+  chatMarkRead(convKey: string): Promise<{ unread: Record<string, number>; total: number }>;
+  /** 渲染层告知当前正在看的会话（决定新消息是否计未读）。 */
+  chatSetActiveConv(convKey: string): Promise<void>;
+  /** 开关后台接收（关掉窗口也收消息）。 */
+  chatSetBackground(enabled: boolean): Promise<{ ok: boolean; reason?: string }>;
+  /** 未读变化事件。 */
+  onChatUnread(cb: (u: { unread: Record<string, number>; total: number }) => void): () => void;
 
   /* ---- P2-3 应用内更新 ---- */
 

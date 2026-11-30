@@ -17,6 +17,8 @@ export interface TrayHandlers {
 let tray: Tray | null = null;
 let current: StatusSnapshot | null = null;
 let handlers: TrayHandlers | null = null;
+/** 未读消息总数（托盘图标旁显示）。 */
+let unreadCount = 0;
 
 function icon(state: string): string {
   // 用逐尺寸 PNG：asar 内的 ICO 在部分 Windows/Electron 组合下 nativeImage 解码失败。
@@ -41,6 +43,9 @@ function buildMenu(): void {
 
   const menu = Menu.buildFromTemplate([
     { label: `显示控制台${running > 0 ? `（${running} 只 Bot 运行中）` : ''}`, click: handlers.showConsole },
+    ...(unreadCount > 0
+      ? [{ label: `${unreadCount} 条未读消息`, enabled: false }]
+      : []),
     { label: '显示 WebUI', enabled: webEnabled, click: handlers.showWebUI },
     { type: 'separator' },
     { label: `启动 Bot${active ? `：${active.name}` : ''}`, enabled: startEnabled, click: handlers.start },
@@ -75,8 +80,20 @@ export function updateTray(s: StatusSnapshot): void {
     : s.appState === 'starting' ? '启动中…'
     : s.appState === 'stopping' ? '停止中…'
     : s.appState === 'discovering' ? '发现中…' : '就绪 · 未启动';
-  tray.setToolTip(`NapCat Base · ${detail}`);
+  const unreadPart = unreadCount > 0 ? ` · ${unreadCount} 条未读` : '';
+  tray.setToolTip(`NapCat Base · ${detail}${unreadPart}`);
   buildMenu();
+}
+
+/** 更新未读数（聊天工作台收到新消息时调用）。 */
+export function setTrayUnread(count: number): void {
+  const n = Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0;
+  if (n === unreadCount) return;
+  unreadCount = n;
+  if (!tray) return;
+  // Windows 托盘图标旁显示数字；macOS/Linux 忽略（setTitle 只在 Windows 生效）
+  try { tray.setTitle(n > 0 ? (n > 99 ? '99+' : String(n)) : ''); } catch { /* ignore */ }
+  if (current) updateTray(current);
 }
 
 export function destroyTray(): void {

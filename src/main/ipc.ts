@@ -77,7 +77,8 @@ import {
 import {
   chatConversations, chatHistory, chatSend, chatRecall, chatForward, chatSearch,
   chatClear, chatStoreDir, startChatEvents, stopChatEvents,
-  chatAttachBytes, chatPickFiles, chatMediaDataUrl, chatSaveImageAttachment
+  chatAttachBytes, chatPickFiles, chatMediaDataUrl, chatSaveImageAttachment,
+  chatUnread, chatUnreadTotal, chatMarkRead, chatSetActiveConv, setBackgroundReceive
 } from './chat';
 import {
   fetchChatMedia, pickMediaSource, defaultKernelCacheDirs, initChatMedia
@@ -708,6 +709,25 @@ export function registerIpc(): void {
   ipcMain.handle('chat:storeInfo', () => ({ dir: chatStoreDir() }));
   ipcMain.handle('chat:eventsStart', (_e, botId: string) => startChatEvents(botId));
   ipcMain.handle('chat:eventsStop', () => { stopChatEvents(); return true; });
+
+  /* ---- P2-7 未读计数 / 后台接收 ---- */
+  ipcMain.handle('chat:unread', () => ({
+    unread: chatUnread(),
+    total: chatUnreadTotal()
+  }));
+  ipcMain.handle('chat:markRead', (_e, convKey: string) => {
+    const unread = chatMarkRead(String(convKey ?? ''));
+    return { unread, total: chatUnreadTotal() };
+  });
+  ipcMain.handle('chat:setActiveConv', (_e, convKey: string) => {
+    chatSetActiveConv(String(convKey ?? ''));
+    return true;
+  });
+  ipcMain.handle('chat:setBackground', (_e, enabled: boolean) => {
+    const r = setBackgroundReceive(Boolean(enabled), getActiveBotId());
+    if (r.ok) saveSettings({ chatBackgroundReceive: Boolean(enabled) });
+    return r;
+  });
 
   /* ---- P2-4 附件（发图 / 发文件） ---- */
   ipcMain.handle('chat:pickFiles', () => chatPickFiles());

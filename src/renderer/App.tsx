@@ -64,6 +64,8 @@ export function App(): JSX.Element {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nb.sidebar') === '1');
   const [settingsTab, setSettingsTab] = useState<string>('外观');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  /** 未读消息总数（标题栏徽标 + 托盘数字）。 */
+  const [unreadTotal, setUnreadTotal] = useState(0);
   const [settingsKey, setSettingsKey] = useState(0);
   const [totpOpen, setTotpOpen] = useState(false);
   const toastSeq = useRef(0);
@@ -161,9 +163,11 @@ export function App(): JSX.Element {
     });
     // P2-3：上次更新的结果（成功 / 失败 / 未完成），启动后提示一次
     const offUpdateNotice = api.onUpdateNotice((n) => pushToast(n.text, n.kind === 'updated' ? 'ok' : 'err'));
+    // P2-7 未读：标题栏徽标（托盘数字由主进程维护）
+    const offUnread = api.onChatUnread((u) => setUnreadTotal(u.total));
     return () => {
       offConfig(); offStatus(); offV3(); offLogs(); offToast(); offSettings();
-      offShortcut(); offTotp(); offView(); offUpdateNotice();
+      offShortcut(); offTotp(); offView(); offUpdateNotice(); offUnread();
     };
   }, [api, pushToast, refreshComponents, runShortcut, goConsole]);
 
@@ -221,7 +225,7 @@ export function App(): JSX.Element {
 
   return (
     <div className="shell" data-theme={theme}>
-      <TitleBar onSettings={() => go('settings')} />
+      <TitleBar onSettings={() => go('settings')} unread={unreadTotal} />
       <div className="app">
       <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
         <div className="brand">

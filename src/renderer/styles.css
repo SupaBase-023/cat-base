@@ -834,6 +834,7 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .chat-attach button { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; display: grid; place-items: center; opacity: 0.7; }
 .chat-attach button:hover { opacity: 1; }
 .chat-msg-image { display: block; max-width: 260px; max-height: 320px; margin-top: 6px; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; }
+.chat-conv-unread { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #d9534f; color: #fff; font-size: 10px; line-height: 1.5; }
 .chat-audio { margin-top: 6px; }
 .chat-audio audio { max-width: 300px; height: 32px; }
 .chat-lightbox { max-width: 90vw; max-height: 90vh; border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); }

@@ -33,6 +33,7 @@ import { logInfo, logWarn } from './log-tail';
 import * as norm from './chat-normalize';
 import * as store from './chat-store';
 import * as attach from './chat-attachments';
+import * as unreadMod from './chat-unread';
 
 /** 聊天工作台事件总线（供 index.ts 订阅转发渲染层）。 */
 export const chatEvents = new EventEmitter();
@@ -43,10 +44,77 @@ let storeDir = '';
 /** userData 根目录（附件落盘用）；由 initChat 注入。 */
 let userDataDir = '';
 
+/* ---------------------------- 未读计数（P2-7） ---------------------------- */
+
+/** 未读数据（会话键 → 数量）。 */
+let unreadMap: unreadMod.UnreadMap = {};
+/** 当前正在看的会话（渲染层告知；此会话的新消息不计未读）。 */
+let activeConvKey = '';
+/** 页面是否想要实时事件（聊天页打开实时开关时为 true）。 */
+let pageWantsEvents = false;
+/** 后台接收是否开启（关掉窗口也收消息）。 */
+let backgroundReceive = false;
+
 export function initChat(dir: string): void {
   storeDir = path.join(dir, 'chat');
   userDataDir = dir;
+  unreadMap = unreadMod.readUnread(unreadMod.unreadFilePath(dir));
   logInfo(`聊天工作台：本地消息目录 ${storeDir}`);
+}
+
+/** 未读数据（渲染层查询）。 */
+export function chatUnread(): unreadMod.UnreadMap {
+  return { ...unreadMap };
+}
+
+/** 未读总数（托盘用）。 */
+export function chatUnreadTotal(): number {
+  return unreadMod.totalUnread(unreadMap);
+}
+
+/** 清零一个会话的未读数。 */
+export function chatMarkRead(convKey: string): unreadMod.UnreadMap {
+  activeConvKey = convKey;
+  if (!convKey) return { ...unreadMap };
+  const next = unreadMod.clearUnread(unreadMap, convKey);
+  if (next !== unreadMap) {
+    unreadMap = next;
+    unreadMod.writeUnread(unreadMod.unreadFilePath(userDataDir), unreadMap);
+    chatEvents.emit('unread', { unread: { ...unreadMap }, total: unreadMod.totalUnread(unreadMap) });
+  }
+  return { ...unreadMap };
+}
+
+/** 渲染层切换会话时告知（用于决定新消息是否计入未读）。 */
+export function chatSetActiveConv(convKey: string): void {
+  activeConvKey = convKey;
+}
+
+/**
+ * 后台接收开关。
+ *
+ * 开启后：应用启动即订阅内核事件流，即使聊天页没打开也能收到消息并落盘。
+ *
+ * 关键点：**只有一条订阅**。聊天页的「开启实时」与后台接收共用同一条 SSE，
+ * 否则会重复收消息、重复计数。
+ */
+export function setBackgroundReceive(enabled: boolean, botId?: string | null): { ok: boolean; reason?: string } {
+  backgroundReceive = enabled;
+  if (!enabled) {
+    // 关掉后台：如果页面也没要事件，就停掉订阅
+    if (!pageWantsEvents) stopChatEvents();
+    return { ok: true };
+  }
+  if (!botId) return { ok: false, reason: '没有可订阅的 Bot' };
+  if (pageWantsEvents) return { ok: true }; // 已经在订阅了
+  const r = startChatEvents(botId);
+  if (!r.ok) return r;
+  logInfo('聊天工作台：已开启后台接收（关掉窗口也能收消息）');
+  return { ok: true };
+}
+
+export function isBackgroundReceive(): boolean {
+  return backgroundReceive;
 }
 
 export function chatStoreDir(): string {
@@ -440,6 +508,12 @@ function handleEventFrame(text: string, botId: string): void {
   if (msg) {
     // 自己发送的 message_sent：尝试与 pending / 已有 message_id 归并去重
     store.appendMessages(storeDir, botId, msg.convKey, [msg]);
+    // 未读计数：当前正在看的会话不计未读；自己发的消息也不计（是回显不是新消息）
+    if (!msg.self && msg.convKey && msg.convKey !== activeConvKey) {
+      unreadMap = unreadMod.incrementUnread(unreadMap, msg.convKey);
+      unreadMod.writeUnread(unreadMod.unreadFilePath(userDataDir), unreadMap);
+      chatEvents.emit('unread', { unread: { ...unreadMap }, total: unreadMod.totalUnread(unreadMap) });
+    }
     chatEvents.emit('message', msg);
     return;
   }
@@ -456,6 +530,10 @@ function handleEventFrame(text: string, botId: string): void {
 }
 
 export function stopChatEvents(): void {
+  // 后台接收开启时不能停掉订阅 —— 否则关掉聊天页就收不到消息了。
+  // 页面侧的「关闭实时」只影响页面显示，不影响底层订阅。
+  if (backgroundReceive) return;
+  pageWantsEvents = false;
   if (chatSub) { chatSub.stop(); chatSub = null; }
 }
 
@@ -465,6 +543,7 @@ export function stopChatEvents(): void {
  * 重复调用先停掉旧订阅（不影响调试台）。
  */
 export function startChatEvents(botId: string): { ok: boolean; reason?: string } {
+  pageWantsEvents = true;
   if (chatSub) { chatSub.stop(); chatSub = null; }
   const r = subscribeSse(botId, {
     onFrame: (text) => handleEventFrame(text, botId),

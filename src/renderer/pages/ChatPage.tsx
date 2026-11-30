@@ -97,6 +97,8 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   const [dropActive, setDropActive] = useState(false);
   /** 发送失败的消息气泡（可重试）。 */
   const [failedMsgs, setFailedMsgs] = useState<FailedMsg[]>([]);
+  /** 各会话未读数（主进程推送）。 */
+  const [unread, setUnread] = useState<Record<string, number>>({});
   /* ---- 群文件（P2-6） ---- */
   /** 群文件弹层是否打开。 */
   const [gfOpen, setGfOpen] = useState(false);
@@ -390,6 +392,21 @@ export function ChatPage({ onToast }: Props): JSX.Element {
       setSending(false);
     }
   };
+
+  /* ---------------------------- 未读计数（P2-7） ---------------------------- */
+  /** 订阅主进程的未读推送。 */
+  useEffect(() => {
+    const off = api.onChatUnread((u) => setUnread(u.unread));
+    void api.chatUnread().then((u) => setUnread(u.unread)).catch(() => undefined);
+    return off;
+  }, [api]);
+
+  /** 切换会话时：告知主进程当前会话（决定新消息是否计未读），并清零该会话未读。 */
+  useEffect(() => {
+    if (!convKey) { void api.chatSetActiveConv(''); return; }
+    void api.chatSetActiveConv(convKey);
+    void api.chatMarkRead(convKey).then((u) => setUnread(u.unread)).catch(() => undefined);
+  }, [api, convKey]);
 
   /* ---------------------------- 附件（P2-4） ---------------------------- */
 
@@ -744,11 +761,12 @@ export function ChatPage({ onToast }: Props): JSX.Element {
         setReplyTo(null); setConfirmClear(''); setAttachments([]);  // 附件不跨会话
       }}>
       <span className={`chat-conv-avatar ${c.kind}`}>{c.kind === 'group' ? '群' : c.name.slice(0, 1)}</span>
-      <span className="chat-conv-body">
-        <span className="chat-conv-top">
-          <span className="chat-conv-name">{c.name}</span>
-          {c.lastAt ? <span className="chat-conv-time">{fmtTime(c.lastAt)}</span> : null}
-        </span>
+        <span className="chat-conv-body">
+          <span className="chat-conv-top">
+            <span className="chat-conv-name">{c.name}</span>
+            {unread[c.key] ? <span className="chat-conv-unread">{unread[c.key] > 99 ? '99+' : unread[c.key]}</span> : null}
+            {c.lastAt ? <span className="chat-conv-time">{fmtTime(c.lastAt)}</span> : null}
+          </span>
         <span className="chat-conv-last">{c.lastMessage || (c.kind === 'group' ? `群 ${c.targetId}` : `QQ ${c.targetId}`)}</span>
       </span>
     </button>

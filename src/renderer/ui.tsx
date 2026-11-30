@@ -56,12 +56,17 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }): JS
 
 /* ------------------------------- 标题栏 ------------------------------- */
 
-export function TitleBar({ onSettings }: { onSettings: () => void }): JSX.Element {
+export function TitleBar({ onSettings, unread = 0 }: { onSettings: () => void; unread?: number }): JSX.Element {
   const api = window.shellApi;
   return (
     <header className="titlebar">
       <span className="titlebar-title">NAPCAT BASE</span>
       <span className="titlebar-sub">桌面控制底座 · 多实例 / 多运行端</span>
+      {unread > 0 ? (
+        <span className="titlebar-unread" title={`${unread} 条未读消息`}>
+          {unread > 99 ? '99+' : unread}
+        </span>
+      ) : null}
       <div className="titlebar-spacer" />
       <button className="winbtn" title="设置" aria-label="设置" onClick={onSettings}>
         <Icon name="gear" size={13} />

@@ -161,6 +161,18 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
     onToast('设置已保存', 'ok');
   };
 
+  /** 后台接收开关：主进程负责订阅内核事件流，失败要如实告知。 */
+  const toggleBackground = async (enabled: boolean): Promise<void> => {
+    try {
+      const r = await window.shellApi.chatSetBackground(enabled);
+      if (!r.ok) { onToast(r.reason ?? '开启失败', 'err'); return; }
+      await onSave({ chatBackgroundReceive: enabled });
+      onToast(enabled ? '已开启后台接收（关掉窗口也能收消息）' : '已关闭后台接收', 'ok');
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    }
+  };
+
   return (
     <div className="page">
       <PageHead eyebrow="SETTINGS" title="设置" desc="外观、窗口、运行与通知修改后请保存；数据页中目录与导入导出可即时操作。" />
@@ -357,6 +369,10 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
           <Row name="桌面通知" hint="系统级提示，需要系统允许通知">
             <Switch on={Boolean(settings?.notificationsEnabled)}
               onChange={(v) => void save({ notificationsEnabled: v })} label="桌面通知" />
+          </Row>
+          <Row name="后台接收" hint="关掉窗口也持续订阅内核消息流；未读数会显示在标题栏与托盘图标旁">
+            <Switch on={Boolean(settings?.chatBackgroundReceive)}
+              onChange={(v) => void toggleBackground(v)} label="后台接收" />
           </Row>
           <Row name="离线提示" hint="内核或 WebUI 连接断开时提示">
             <span className="chip chip-ok">已启用</span>

@@ -4,7 +4,7 @@ import { logInfo, logStore, logWarn } from './log-tail';
 import { onToast, onWebUI, onShortcut, onTotpRequired, onDiscovery, emitToast } from './events';
 import { registerIpc } from './ipc';
 import { startStatusLoop, stopStatusLoop, setSnapshotListener, getSnapshot } from './status';
-import { initTray, updateTray, destroyTray } from './tray';
+import { initTray, updateTray, destroyTray, setTrayUnread } from './tray';
 import { initWebUI, shutdownWebUI } from './webui';
 import { reconcileAutoStart } from './autostart';
 import * as proc from './process-manager';
@@ -20,7 +20,7 @@ import { initComponents } from './component-manager';
 import { initRemoteBots } from './remote-bot';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
-import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents } from './chat';
+import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal } from './chat';
 import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
 import {
@@ -119,6 +119,11 @@ function bootstrap(): void {
   chatEvents.on('status', (s) => notifyRenderer('chat:status', s));
   // 附件事件：截图完成后把图片插进聊天草稿（P2-4）
   chatAttachmentEvents.on('attachment', (a) => notifyRenderer('chat:attachment', a));
+  // P2-7 未读：转发给渲染层，同时更新托盘图标旁的数字
+  chatEvents.on('unread', (u: { total: number }) => {
+    setTrayUnread(u.total);
+    notifyRenderer('chat:unread', u);
+  });
 
   // 全局截图快捷键 Ctrl+Alt+S：任何页面都能唤起框选（与上游一致）。
   {
@@ -184,6 +189,12 @@ function bootstrap(): void {
   startV3(app.getPath('userData'));
   onV3Update((s) => notifyRenderer('v3:update', s));
   reconcileAutoStart();
+  // P2-7 后台接收：开启时启动即订阅内核事件流（关掉窗口也能收消息）
+  setTrayUnread(chatUnreadTotal());
+  if (getBundle().settings.chatBackgroundReceive) {
+    const bg = setBackgroundReceive(true, getActiveBotId());
+    if (!bg.ok) logWarn(`后台接收未能启动：${bg.reason ?? '未知原因'}`);
+  }
   // 旧 Instance → Bot 档案的迁移只做一次：config.json 里 migrated=true 之后不再执行，
   // 否则用户删掉的旧实例会每次启动被重新「复活」成 Bot 档案。
   if (!isMigrated()) {
