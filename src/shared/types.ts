@@ -678,6 +678,29 @@ export interface ShellApi {
 
   /** 截图完成时主进程推送（用于把截图插进聊天草稿）。 */
   onChatAttachmentAvailable(cb: (a: ChatAttachment) => void): () => void;
+
+  /* ---- P2-3 应用内更新 ---- */
+
+  /** 读更新源配置。 */
+  updateSource(): Promise<AppUpdateSource>;
+  /** 写更新源配置。 */
+  updateSetSource(src: AppUpdateSource): Promise<{ ok: boolean; reason?: string }>;
+  /** 检查应用更新。 */
+  updateCheck(): Promise<AppUpdateCheck>;
+  /** 下载更新包（进度走 onUpdateProgress）。 */
+  updateDownload(url: string, sha256?: string): Promise<{ ok: boolean; reason?: string; bytes?: number }>;
+  /** 安装更新包（备份旧 asar，退出前完成替换）。 */
+  updateInstall(file: string, sha256?: string): Promise<{ ok: boolean; reason?: string; backup?: string }>;
+  /** 下载进度订阅。 */
+  onUpdateProgress(cb: (p: AppUpdateProgress) => void): () => void;
+  /** 消费一次启动提示（上次更新结果）。 */
+  updateConsumeNotice(): Promise<AppUpdateNotice | null>;
+  /** 最近一次下载的更新包路径。 */
+  updateLastDownload(): Promise<string>;
+  /** 重启应用（更新替换在退出时完成）。 */
+  updateRestart(): Promise<void>;
+  /** 上次更新结果的启动提示。 */
+  onUpdateNotice(cb: (n: AppUpdateNotice) => void): () => void;
   /** 撤回自己发送的消息（可带 convKey 缩小本地标记扫描范围） */
   chatRecall(botId: string, messageId: number, convKey?: string): Promise<ChatActionResult>;
   /** 读取合并转发内容（传转发资源 ID / resid 字符串，不是 message_id） */
@@ -1120,6 +1143,46 @@ export interface RemoteLogsResult {
   reason?: string;
 }
 
+/* ============================ 应用内更新（P2-3） ============================ */
+
+/** 更新源配置。 */
+export interface AppUpdateSource {
+  /** GitHub 仓库 owner/repo（用官方 Releases） */
+  repo?: string;
+  /** 自定义清单 URL（JSON），优先级高于 repo */
+  manifestUrl?: string;
+  /** 资产名匹配（默认按 win-x64 + .asar/.zip 匹配） */
+  assetPattern?: string;
+}
+
+/** 检查更新结果。 */
+export interface AppUpdateCheck {
+  ok: boolean;
+  reason?: string;
+  current?: string;
+  latest?: string;
+  notes?: string;
+  publishedAt?: string;
+  assetName?: string;
+  url?: string;
+  size?: number;
+  sha256?: string;
+}
+
+/** 下载进度。 */
+export interface AppUpdateProgress {
+  received: number;
+  total: number;
+  percent: number;
+  speed: number;
+  message?: string;
+}
+
+/** 启动时消费的一次性提示。 */
+export interface AppUpdateNotice {
+  kind: 'updated' | 'failed' | 'incomplete';
+  text: string;
+}
 /* ============================ 聊天工作台（P1） ============================ */
 
 /** 聊天附件类型。 */

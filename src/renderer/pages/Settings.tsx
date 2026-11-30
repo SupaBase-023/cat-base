@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
-  AppConfig, AppInfo, ComponentSource, ConfigBundle, LocalPackageScan, LogEntry, StatusSnapshot, UpdateSettings
+  AppConfig, AppInfo, AppUpdateCheck, AppUpdateProgress, ComponentSource, ConfigBundle,
+  LocalPackageScan, LogEntry, StatusSnapshot, UpdateSettings
 } from '../../shared/types';
 import type { Route } from '../App';
 import { Card, PageHead, Switch, fmtTime } from '../ui';
@@ -84,6 +85,75 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
     } finally {
       setChecking(false);
     }
+  };
+
+  /* ------------------------ 应用自身更新（P2-3） ------------------------ */
+  const [appSrc, setAppSrc] = useState<{ repo: string; manifestUrl: string; assetPattern: string }>({
+    repo: '', manifestUrl: '', assetPattern: ''
+  });
+  const [appCheck, setAppCheck] = useState<AppUpdateCheck | null>(null);
+  const [appChecking, setAppChecking] = useState(false);
+  const [appBusy, setAppBusy] = useState('');
+  const [appProgress, setAppProgress] = useState<AppUpdateProgress | null>(null);
+
+  useEffect(() => {
+    void window.shellApi.updateSource().then((s) => {
+      setAppSrc({
+        repo: s.repo ?? '',
+        manifestUrl: s.manifestUrl ?? '',
+        assetPattern: s.assetPattern ?? ''
+      });
+    }).catch(() => undefined);
+    const off = window.shellApi.onUpdateProgress((p) => setAppProgress(p));
+    return off;
+  }, []);
+
+  const saveAppSource = async (): Promise<void> => {
+    const r = await window.shellApi.updateSetSource(appSrc);
+    onToast(r.ok ? '更新源已保存' : (r.reason ?? '保存失败'), r.ok ? 'ok' : 'err');
+  };
+
+  const checkAppUpdate = async (): Promise<void> => {
+    setAppChecking(true);
+    setAppProgress(null);
+    try {
+      const r = await window.shellApi.updateCheck();
+      setAppCheck(r);
+      if (!r.ok) onToast(r.reason ?? '检查失败', 'err');
+      else if (r.latest && r.current && r.latest !== r.current) onToast(`发现新版本 ${r.latest}`, 'ok');
+      else onToast('已是最新版本', 'info');
+    } catch (e) {
+      onToast((e as Error).message, 'err');
+    } finally {
+      setAppChecking(false);
+    }
+  };
+
+  const downloadAndInstall = async (): Promise<void> => {
+    if (!appCheck?.url) return;
+    setAppBusy('下载中');
+    setAppProgress(null);
+    try {
+      const d = await window.shellApi.updateDownload(appCheck.url, appCheck.sha256);
+      if (!d.ok) { onToast(d.reason ?? '下载失败', 'err'); setAppBusy(''); return; }
+      setAppBusy('安装中');
+      const dl = await lastDownloadPath();
+      const i = await window.shellApi.updateInstall(dl, appCheck.sha256);
+      if (!i.ok) { onToast(i.reason ?? '安装失败', 'err'); setAppBusy(''); return; }
+      onToast('更新已就绪，应用将重启', 'ok');
+      setAppBusy('重启中');
+      // 主进程在 before-quit 完成替换，这里请求重启
+      setTimeout(() => window.shellApi.updateRestart?.(), 400);
+    } catch (e) {
+      onToast((e as Error).message, 'err');
+      setAppBusy('');
+    }
+  };
+
+  /* 下载文件路径由主进程记住，这里通过一次轻量调用取回 */
+  const lastDownloadPath = async (): Promise<string> => {
+    const r = await window.shellApi.updateLastDownload();
+    return r ?? '';
   };
 
   const save = async (patch: Partial<AppConfig>): Promise<void> => {
@@ -228,6 +298,56 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
             <Row name="本地包 / 直链安装">
               <button className="btn btn-sm" onClick={() => onGo('components')}>去组件页</button>
             </Row>
+          </Group>
+
+          <Group title="应用自身更新"
+            desc="更新的是 NapCat Base 自己（替换 app.asar）。需要一个更新源：GitHub 仓库 owner/repo，或一个 JSON 清单地址。">
+            <Row name="当前版本">
+              <span className="chip">{appCheck?.current ?? '—'}</span>
+            </Row>
+            <Row name="更新源 · GitHub 仓库" hint="写法 owner/repo，取该仓库最新 Release 里匹配 win-x64 的 .asar / .zip">
+              <input className="input" style={{ width: 260 }} value={appSrc.repo}
+                placeholder="例如 YourName/napcat-base"
+                onChange={(e) => setAppSrc({ ...appSrc, repo: e.target.value })} />
+            </Row>
+            <Row name="更新源 · 自定义清单" hint="优先级高于 GitHub。JSON 里要有 version 与 url（可选 sha256 / notes）">
+              <input className="input" style={{ width: 260 }} value={appSrc.manifestUrl}
+                placeholder="https://…/update.json"
+                onChange={(e) => setAppSrc({ ...appSrc, manifestUrl: e.target.value })} />
+            </Row>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 10 }}>
+              <button className="btn" onClick={() => void saveAppSource()}>保存更新源</button>
+              <button className="btn btn-primary" disabled={appChecking} onClick={() => void checkAppUpdate()}>
+                {appChecking ? '检查中…' : '检查应用更新'}
+              </button>
+            </div>
+            {appCheck?.ok && appCheck.latest && appCheck.current !== appCheck.latest ? (
+              <Row name="可更新">
+                <div style={{ maxWidth: 460 }}>
+                  <div className="small">发现新版本 {appCheck.latest}
+                    {appCheck.size ? `（${(appCheck.size / 1024 / 1024).toFixed(1)} MB）` : ''}</div>
+                  {appCheck.notes ? (
+                    <div className="tiny faint" style={{ marginTop: 4, whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>
+                      {appCheck.notes.slice(0, 600)}
+                    </div>
+                  ) : null}
+                  {appProgress ? (
+                    <div className="tiny faint" style={{ marginTop: 4 }}>
+                      {appBusy || '下载'} {appProgress.percent}%{appProgress.message ? ` · ${appProgress.message}` : ''}
+                    </div>
+                  ) : null}
+                </div>
+                <button className="btn btn-primary" disabled={appBusy !== ''} onClick={() => void downloadAndInstall()}>
+                  {appBusy || '下载并安装'}
+                </button>
+              </Row>
+            ) : null}
+            {appCheck?.ok && appCheck.current === appCheck.latest ? (
+              <Row name="状态"><span className="chip chip-ok">已是最新版本</span></Row>
+            ) : null}
+            {appCheck && !appCheck.ok ? (
+              <Row name="检查结果"><span className="tiny faint">{appCheck.reason}</span></Row>
+            ) : null}
           </Group>
         </>
       ) : null}

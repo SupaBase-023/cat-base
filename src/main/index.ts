@@ -26,6 +26,9 @@ import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
   cursorScreenSourceId, openCaptureOverlay
 } from './screenshot';
+import {
+  initAppUpdate, applyPendingInstall, setBotRunningGuard, consumeStartupNotice
+} from './app-update';
 import { stopEventStreamPublic } from './debug-console';
 
 function notifyRenderer(channel: string, payload: unknown): void {
@@ -62,11 +65,31 @@ function bootstrap(): void {
   initChat(app.getPath('userData'));
   initAppFrameworkInstances(app.getPath('userData'));
   initScreenshots(app.getPath('userData'));
+  initAppUpdate(app.getPath('userData'));
+  // 更新闸门：有 Bot 在跑就不许换 asar（上游同款闸门）
+  setBotRunningGuard(() => {
+    try {
+      const { listBots, botRunning } = require('./bots') as typeof import('./bots');
+      const running = listBots().filter((b) => botRunning(b.id));
+      return running.map((b) => b.name || b.id).join('、');
+    } catch {
+      return '';
+    }
+  });
   registerIpc();
   setConfigChangeListener((bundle) => notifyRenderer('config:changed', bundle));
 
   const win: BrowserWindow = createMainWindow();
   initWebUI(win);
+
+  // P2-3：上次更新的结果，启动后消费一次并告诉用户
+  setTimeout(() => {
+    const notice = consumeStartupNotice();
+    if (notice) {
+      logInfo(`应用更新提示：${notice.text}`);
+      notifyRenderer('update:notice', notice);
+    }
+  }, 2000);
 
   let previousAppState = getSnapshot().appState;
   setSnapshotListener((s) => {
@@ -193,6 +216,8 @@ function bootstrap(): void {
     stopEventStreamPublic(); // P0 调试台的 SSE 订阅也主动收掉
     closeCaptureOverlays(); // P2-2 截图覆盖层窗口
     unregisterCaptureShortcut(); // 全局快捷键必须注销，否则会残留注册
+    // P2-3：退出这一刻才替换 app.asar（运行中被占用写不进去）
+    applyPendingInstall();
     shutdownWebUI();
     destroyTray();
     destroyMainWindow();

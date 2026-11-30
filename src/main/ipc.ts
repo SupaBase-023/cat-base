@@ -36,6 +36,10 @@ import {
 import { compatOverviewFor, resolveBotIdForRoot, runtimeHealthAt, runtimeHealthForBot } from './diagnostics';
 import { ensureCoreEndpoints } from './endpoint-doctor';
 import { fetchQqOfficialInfo } from './qq-portable';
+import {
+  checkAppUpdate, consumeStartupNotice, downloadAppUpdate, installAppUpdate,
+  readUpdateSource, writeUpdateSource, lastDownloadPath, relaunchApp
+} from './app-update';
 import { checkFrameworkRuntime, scanAppFrameworks } from './app-frameworks';
 import { connectBotToFramework } from './app-framework-connect';
 import {
@@ -689,8 +693,20 @@ export function registerIpc(): void {
   // 截图直接进聊天草稿（与「保存到截图目录」并列的第二个出口）
   ipcMain.handle('chat:saveImageAttachment', (_e, dataUrl: string, prefix?: string) =>
     chatSaveImageAttachment(String(dataUrl ?? ''), prefix ? String(prefix) : undefined));
-}
 
+  /* ---- P2-3 应用内更新 ---- */
+  ipcMain.handle('update:source', () => readUpdateSource());
+  ipcMain.handle('update:setSource', (_e, src: unknown) =>
+    writeUpdateSource((src ?? {}) as Parameters<typeof writeUpdateSource>[0]));
+  ipcMain.handle('update:check', () => checkAppUpdate());
+  ipcMain.handle('update:download', (_e, url: string, sha256?: string) =>
+    downloadAppUpdate(String(url ?? ''), sha256 ? String(sha256) : undefined));
+  ipcMain.handle('update:install', (_e, file: string, sha256?: string) =>
+    installAppUpdate(String(file ?? ''), sha256 ? String(sha256) : undefined));
+  ipcMain.handle('update:consumeNotice', () => consumeStartupNotice());
+  ipcMain.handle('update:lastDownload', () => lastDownloadPath());
+  ipcMain.handle('update:restart', () => { relaunchApp(); return true; });
+}
 export function emitToRenderer(channel: string, payload: unknown): void {
   send(channel, payload);
 }

@@ -175,6 +175,37 @@ export function scanAppFrameworks(root: string): AppFrameworkInstance[] {
   return out;
 }
 
+/**
+ * 读 JSON 配置：**容忍 UTF-8 BOM**。
+ *
+ * 真机坑（真实 AstrBot 4.28.0-beta.1）：`%USERPROFILE%\.astrbot\data\cmd_config.json`
+ * 带 UTF-8 BOM，`JSON.parse` 直接抛 `Unexpected token '\uFEFF'`。
+ * 后果不是报错好看，而是「一键对接」静默失效 —— 用户看到的是"配置文件不是合法 JSON"。
+ * 写入时也要保留原来的 BOM 习惯（见 writeJsonFile）。
+ */
+export function parseJsonLoose(raw: string): unknown {
+  const text = String(raw ?? '').replace(/^\uFEFF/, '');
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    // 退一步：可能是 JSONL 或带尾逗号的松散 JSON，尽力而为
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('{') || l.startsWith('['));
+    const merged = lines.join(',').replace(/,\s*([}\]])/g, '$1');
+    try {
+      return JSON.parse(merged) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** 写 JSON 配置：带 BOM 的原文件继续带 BOM（避免某些解析器突然不认）。 */
+export function writeJsonFile(file: string, doc: unknown, keepBom: boolean): void {
+  // BOM 必须在**开头**（写在末尾会变成文件内容的一部分，JSON 直接解析失败）
+  const text = `${keepBom ? '\uFEFF' : ''}${JSON.stringify(doc, null, 2)}`;
+  fs.writeFileSync(file, text, 'utf8');
+}
+
 /** 读出框架侧当前配置的 OneBot 连接（读不出来就返回 undefined，不猜）。 */
 export function readCurrentConnection(spec: AppFrameworkSpec, root: string): OneBotConnection | undefined {
   try {
@@ -187,7 +218,7 @@ export function readCurrentConnection(spec: AppFrameworkSpec, root: string): One
     if (spec.writer === 'astrbot-platform' && spec.configFile) {
       const p = path.join(root, spec.configFile);
       if (!fs.existsSync(p)) return undefined;
-      const doc = JSON.parse(fs.readFileSync(p, 'utf8')) as unknown;
+      const doc = parseJsonLoose(fs.readFileSync(p, 'utf8'));
       return readAstrbotPlatform(doc);
     }
   } catch {
@@ -283,7 +314,8 @@ export function checkFrameworkRuntime(root: string, framework: AppFrameworkId): 
 
 /** 读 `.env` 里的 `ONEBOT_WS_URLS`。 */
 export function readEnvOnebotWsUrls(text: string): string[] {
-  const m = text.match(/^\s*ONEBOT_WS_URLS\s*=\s*(.+)$/m);
+  // BOM 会挡住第一行的匹配（﻿ 不是 \s），先剥掉
+  const m = text.replace(/^\uFEFF/, '').match(/^\s*ONEBOT_WS_URLS\s*=\s*(.+)$/m);
   if (!m) return [];
   const raw = m[1].trim();
   const json = raw.startsWith('[') ? raw : `"${raw}"`;
@@ -301,11 +333,14 @@ export function readEnvOnebotWsUrls(text: string): string[] {
 /** 往 `.env` 写 `ONEBOT_WS_URLS`（不存在就追加；已存在就整行替换，保留其它行）。 */
 export function writeEnvOnebotWsUrls(text: string, urls: string[]): string {
   const line = `ONEBOT_WS_URLS=${JSON.stringify(urls)}`;
+  // BOM 要留在最前面（有些解析器认，有些不认 —— 保留原样最安全）
+  const hadBom = text.startsWith('\uFEFF');
+  const body = hadBom ? text.slice(1) : text;
   const re = /^\s*ONEBOT_WS_URLS\s*=.*$/m;
-  if (re.test(text)) return text.replace(re, line);
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const base = text.endsWith('\n') || text.length === 0 ? text : `${text}${eol}`;
-  return `${base}${line}${eol}`;
+  if (re.test(body)) return `${hadBom ? '\uFEFF' : ''}${body.replace(re, line)}`;
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const base = body.endsWith('\n') || body.length === 0 ? body : `${body}${eol}`;
+  return `${hadBom ? '\uFEFF' : ''}${base}${line}${eol}`;
 }
 
 /** 从 AstrBot 的 cmd_config.json 里读出 OneBot(aiocqhttp) 平台的配置。 */
@@ -413,10 +448,15 @@ export function applyConnectionToFramework(
 
     if (spec.writer === 'astrbot-platform') {
       let doc: unknown = {};
+      const rawText = fs.readFileSync(configPath, 'utf8');
+      const hadBom = rawText.startsWith('\uFEFF');
       try {
-        doc = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        doc = parseJsonLoose(rawText);
       } catch (e) {
         return { ok: false, reason: `配置文件不是合法 JSON，已停止改写以免弄坏它：${(e as Error).message}` };
+      }
+      if (doc === undefined || typeof doc !== 'object') {
+        return { ok: false, reason: '配置文件不是合法 JSON，已停止改写以免弄坏它' };
       }
       const port = Number(conn.port);
       if (!Number.isInteger(port) || port <= 0) {
@@ -429,7 +469,8 @@ export function applyConnectionToFramework(
         id: 'napcat-base'
       });
       const tmp = `${configPath}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+      // 保留原来的 BOM 习惯（AstrBot 自己写出来的就是带 BOM 的）；BOM 必须在开头
+      fs.writeFileSync(tmp, `${hadBom ? '\uFEFF' : ''}${JSON.stringify(next, null, 2)}\n`, 'utf8');
       fs.renameSync(tmp, configPath);
       return { ok: true, file: configPath, detail: `已写入 OneBot 平台配置（监听 ${conn.host ?? '0.0.0.0'}:${port}，改完请重启该框架）` };
     }

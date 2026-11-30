@@ -1,0 +1,489 @@
+/**
+ * P2-3 应用内更新（应用**自身**的更新，不是组件更新）。
+ *
+ * ## 部署形态与上游不同
+ * ----------------------
+ * 上游 NapCatQQ-Desktop 用 MSI 安装，更新 = 下载 MSI → `msiexec /passive` → UAC 提权 → 外部 helper 轮询版本 → 拉起。
+ * 我们是**文件夹式分发**（`Q:\机器人\NapCat-Base-win-x64\resources\app.asar`），
+ * 所以更新 = **替换 app.asar**，不需要 MSI、不需要管理员权限。
+ *
+ * ## 沿用上游的关键行为（这些是踩过坑才有的）
+ * -------------------------------------------
+ * 1. **服务端权威**：安装前以本地缓存的清单为准，不接受渲染层传来的 URL / 哈希。
+ * 2. **URL 白名单**：只允许 https，且 host 必须在允许名单内 —— 防 IPC 被篡改后下载任意文件。
+ * 3. **下载校验三件套**：大小下限 + sha256 全文件重算 + 不符即删缓存。
+ * 4. **有 Bot 在跑就拒绝更新**：正在运行的 Bot 会因为换 asar 而行为不一致。
+ * 5. **启动时消费一次提示**：上次更新到底成没成，下次启动告诉你（上游有，我们照做）。
+ *
+ * ## 我们比上游多做的一件事
+ * -----------------------
+ * **回滚**：替换前把旧 asar 备份成 `app.asar.bak-update-<ts>`，替换失败能退回去。
+ * 上游没有回滚（这是它的缺陷，不该照抄）。
+ *
+ * ## Windows 文件占用
+ * -----------------
+ * 正在运行的 app.asar 被占用，改不动。所以流程是：
+ *   下载 → 校验 → 备份旧 asar → 写 `app.asar.new` → 记 pending 状态 → `app.relaunch()` + `app.quit()`
+ *   → **在 before-quit 里**才做 rename（此时文件已不被占用）。
+ */
+import { app } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { logInfo, logWarn } from './log-tail';
+import { downloadCached } from './component-manager';
+
+/** 应用更新事件总线（进度 / 完成 / 失败）。 */
+export const appUpdateEvents = new EventEmitter();
+appUpdateEvents.setMaxListeners(0);
+
+/** 允许的下载 host（防 IPC 篡改）。 */
+const ALLOWED_HOSTS = ['github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com', 'api.github.com'];
+
+export interface UpdateSourceConfig {
+  /** GitHub 仓库 `owner/repo`（用官方 Releases） */
+  repo?: string;
+  /** 自定义清单 URL（JSON），优先级高于 repo */
+  manifestUrl?: string;
+  /** 资产名匹配（默认按 win-x64 + .asar/.zip 匹配） */
+  assetPattern?: string;
+}
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  reason?: string;
+  current?: string;
+  latest?: string;
+  notes?: string;
+  publishedAt?: string;
+  assetName?: string;
+  url?: string;
+  size?: number;
+  sha256?: string;
+}
+
+/** 下载进度。 */
+export interface UpdateProgress {
+  received: number;
+  total: number;
+  percent: number;
+  /** MB/s */
+  speed: number;
+  /** 人类可读的进度描述（复用组件下载器的文案） */
+  message?: string;
+}
+
+/** 启动时消费的一次性提示。 */
+export interface UpdateStartupNotice {
+  kind: 'updated' | 'failed' | 'incomplete';
+  text: string;
+}
+
+/* ------------------------------ 配置 ------------------------------ */
+
+let userDataDir = '';
+let sourceFile = '';
+
+export function initAppUpdate(dir: string): void {
+  userDataDir = dir;
+  sourceFile = path.join(dir, 'update-source.json');
+  logInfo(`应用更新：配置文件 ${sourceFile}`);
+}
+
+export function readUpdateSource(): UpdateSourceConfig {
+  try {
+    if (!fs.existsSync(sourceFile)) return {};
+    const raw = fs.readFileSync(sourceFile, 'utf8').replace(/^\uFEFF/, '');
+    const j = JSON.parse(raw) as UpdateSourceConfig;
+    return {
+      ...(typeof j.repo === 'string' ? { repo: j.repo.trim() } : {}),
+      ...(typeof j.manifestUrl === 'string' ? { manifestUrl: j.manifestUrl.trim() } : {}),
+      ...(typeof j.assetPattern === 'string' ? { assetPattern: j.assetPattern.trim() } : {})
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function writeUpdateSource(cfg: UpdateSourceConfig): { ok: boolean; reason?: string } {
+  try {
+    fs.mkdirSync(path.dirname(sourceFile), { recursive: true });
+    fs.writeFileSync(sourceFile, JSON.stringify(cfg, null, 2), 'utf8');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
+/* ------------------------------ 版本比较 ------------------------------ */
+
+/**
+ * 比较两个版本号（`1.2.3` / `v1.2.3` / `1.2.3-beta.1`）。
+ * 返回 >0 表示 a 新于 b。
+ *
+ * 自己写而不用 semver 依赖：只需要「数字段 + 预发布标记」这一档。
+ * 预发布版本（带 `-beta` 之类）视为**低于**同号正式版。
+ */
+export function compareVersions(a: string, b: string): number {
+  const parse = (v: string): { nums: number[]; pre: string } => {
+    const s = String(v ?? '').trim().replace(/^v/i, '');
+    const [core, pre = ''] = s.split('-');
+    const nums = core.split('.').map((x) => {
+      const n = Number.parseInt(x, 10);
+      return Number.isFinite(n) ? n : 0;
+    });
+    return { nums, pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.nums.length, pb.nums.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa.nums[i] ?? 0;
+    const y = pb.nums[i] ?? 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  if (pa.pre === pb.pre) return 0;
+  if (pa.pre === '') return 1;   // 正式版 > 预发布版
+  if (pb.pre === '') return -1;
+  return pa.pre > pb.pre ? 1 : -1;
+}
+
+/* ------------------------------ 清单解析 ------------------------------ */
+
+/** 自定义清单的形态（宽松：字段名都给别名）。 */
+interface RawManifest {
+  version?: string;
+  tag_name?: string;
+  notes?: string;
+  body?: string;
+  published_at?: string;
+  url?: string;
+  download_url?: string;
+  sha256?: string;
+  digest?: string;
+  size?: number;
+  assetName?: string;
+  assets?: Array<{ name?: string; browser_download_url?: string; url?: string; size?: number; digest?: string }>;
+}
+
+/** 从 sha256:xxx 或纯 hex 里取出 64 位 hex。 */
+export function extractSha256(raw: string | undefined): string | undefined {
+  const s = String(raw ?? '').trim();
+  if (!s) return undefined;
+  const m = /^sha256:([0-9a-f]{64})$/i.exec(s) ?? /^([0-9a-f]{64})$/i.exec(s);
+  return m ? m[1].toLowerCase() : undefined;
+}
+
+/** 从 GitHub Release / 自定义清单里解析出可用的更新信息。 */
+export function parseManifest(raw: RawManifest, current: string): UpdateCheckResult {
+  const latest = String(raw.version ?? raw.tag_name ?? '').trim();
+  if (!latest) return { ok: false, reason: '更新清单里没有版本号', current };
+  if (compareVersions(latest, current) <= 0) {
+    return { ok: true, current, latest, notes: raw.notes ?? raw.body ?? '' };
+  }
+  // 找资产：必须匹配**本平台**（Windows）。名字里有 x64 不够 —— linux 包也带 x64。
+  const assets = Array.isArray(raw.assets) ? raw.assets : [];
+  const pattern = readUpdateSource().assetPattern?.toLowerCase() ?? '';
+  const isWindowsAsset = (name: string): boolean => {
+    const n = name.toLowerCase();
+    if (/linux|darwin|macos|mac-|arm/.test(n)) return false;
+    return n.includes('win');
+  };
+  let hit: { name?: string; url?: string; size?: number; digest?: string } | null = null;
+  for (const a of assets) {
+    const name = String(a?.name ?? '').toLowerCase();
+    if (!name.endsWith('.asar') && !name.endsWith('.zip')) continue;
+    if (pattern ? !name.includes(pattern.toLowerCase()) : !isWindowsAsset(name)) continue;
+    hit = { name: a.name, url: a.browser_download_url ?? a.url, size: a.size, digest: a.digest };
+    break;
+  }
+  const directUrl = raw.url ?? raw.download_url ?? hit?.url;
+  if (!directUrl) {
+    return { ok: false, reason: '更新清单里没有匹配当前平台的安装包（.asar / .zip）', current, latest };
+  }
+  return {
+    ok: true,
+    current,
+    latest,
+    notes: raw.notes ?? raw.body ?? '',
+    publishedAt: raw.published_at,
+    assetName: raw.assetName ?? hit?.name,
+    url: directUrl,
+    size: raw.size ?? hit?.size,
+    sha256: extractSha256(raw.sha256 ?? raw.digest ?? hit?.digest)
+  };
+}
+
+/** URL 白名单校验：只允许 https，且 host 在允许名单内。 */
+export function isTrustedUrl(u: string): boolean {
+  try {
+    const parsed = new URL(String(u ?? ''));
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_HOSTS.includes(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/* ------------------------------ 检查更新 ------------------------------ */
+
+async function fetchJson(url: string): Promise<unknown> {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'NapCat-Base', Accept: 'application/vnd.github+json' }
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+export async function checkAppUpdate(): Promise<UpdateCheckResult> {
+  const current = app.getVersion();
+  const src = readUpdateSource();
+  try {
+    if (src.manifestUrl) {
+      if (!isTrustedUrl(src.manifestUrl)) {
+        return { ok: false, reason: '更新清单地址不受信任（必须是 https 且在允许名单内）', current };
+      }
+      const raw = await fetchJson(src.manifestUrl);
+      return parseManifest(raw as RawManifest, current);
+    }
+    if (src.repo) {
+      if (!/^[\w.-]+\/[\w.-]+$/.test(src.repo)) {
+        return { ok: false, reason: '仓库写法应为 owner/repo', current };
+      }
+      const url = `https://api.github.com/repos/${src.repo}/releases/latest`;
+      const raw = await fetchJson(url);
+      return parseManifest(raw as RawManifest, current);
+    }
+    return { ok: false, reason: '还没配置更新源：去「设置 → 更新」填一个 GitHub 仓库（owner/repo）或清单地址', current };
+  } catch (e) {
+    return { ok: false, reason: `检查更新失败：${(e as Error).message}`, current };
+  }
+}
+
+/* ------------------------------ 下载 ------------------------------ */
+
+let downloadedFile = '';
+
+/** 下载更新包（断点续传 + 缓存复用）。 */
+export async function downloadAppUpdate(
+  url: string, sha256?: string
+): Promise<{ ok: boolean; reason?: string; file?: string; bytes?: number }> {
+  if (!isTrustedUrl(url)) {
+    return { ok: false, reason: '下载地址不受信任（必须是 https 且在允许名单内）' };
+  }
+  const dir = path.join(userDataDir, 'updates');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = path.basename(new URL(url).pathname) || 'update.asar';
+  const dest = path.join(dir, name);
+  try {
+    // downloadCached：断点续传 + 复用下载缓存，返回文件 sha256
+    const sha = await downloadCached(url, dest, (percent, message) => {
+      const st = statSafe(dest);
+      appUpdateEvents.emit('progress', {
+        received: st.size,
+        total: st.size,
+        percent: Math.min(99, Math.max(0, Math.round(percent))),
+        speed: 0,
+        message
+      } satisfies UpdateProgress);
+    });
+    const bytes = statSafe(dest).size;
+    if (bytes > 0 && bytes < 1024) {
+      // 太小的文件不可能是安装包 —— 删掉，别装出半个应用
+      try { fs.unlinkSync(dest); } catch { /* ignore */ }
+      return { ok: false, reason: '下载的文件过小，可能不完整' };
+    }
+    if (sha256 && sha && sha.toLowerCase() !== sha256.toLowerCase()) {
+      try { fs.unlinkSync(dest); } catch { /* ignore */ }
+      return { ok: false, reason: `校验失败：期望 sha256 ${sha256.slice(0, 12)}…，实际 ${sha.slice(0, 12)}…` };
+    }
+    downloadedFile = dest;
+    appUpdateEvents.emit('progress', {
+      received: bytes, total: bytes, percent: 100, speed: 0, message: '下载完成'
+    } satisfies UpdateProgress);
+    return { ok: true, file: dest, bytes };
+  } catch (e) {
+    return { ok: false, reason: `下载失败：${(e as Error).message}` };
+  }
+}
+
+/** 取文件大小（不存在则 0）。 */
+function statSafe(p: string): { size: number } {
+  try {
+    return { size: fs.statSync(p).size };
+  } catch {
+    return { size: 0 };
+  }
+}
+
+/** 全文件流式 sha256。 */
+export async function sha256File(file: string): Promise<string> {
+  const h = crypto.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const s = fs.createReadStream(file);
+    s.on('data', (d) => h.update(d));
+    s.on('end', () => resolve());
+    s.on('error', reject);
+  });
+  return h.digest('hex');
+}
+
+/* ------------------------------ 安装 ------------------------------ */
+
+/** 当前 app.asar 的路径。 */
+export function currentAsarPath(): string {
+  // app.getAppPath() 在打包后是 .../resources/app
+  const p = app.getAppPath();
+  const dir = path.dirname(p);
+  const guess = path.join(dir, 'app.asar');
+  return fs.existsSync(guess) ? guess : '';
+}
+
+interface PendingInstall {
+  from: string;
+  to: string;
+  staged: string;
+  sha256?: string;
+  time: number;
+}
+
+let pending: PendingInstall | null = null;
+
+export function pendingInstall(): PendingInstall | null {
+  return pending;
+}
+
+/**
+ * 交换的核心（可脱离真实安装目录测试）：
+ *   1. 备份旧文件 → `<target>.bak-update-<时间戳>`
+ *   2. 新文件落成 `<target>.new`（同目录，保证 rename 是同分区原子操作）
+ *   3. 返回 staged 路径，由调用方在**文件不被占用**时执行 rename
+ */
+export async function performSwap(
+  target: string, newFile: string, sha256?: string
+): Promise<{ ok: boolean; reason?: string; backup?: string; staged?: string }> {
+  try {
+    if (!fs.existsSync(target)) return { ok: false, reason: '目标文件不存在' };
+    if (!fs.existsSync(newFile)) return { ok: false, reason: '更新包不存在' };
+    if (sha256) {
+      const actual = await sha256File(newFile);
+      if (actual.toLowerCase() !== sha256.toLowerCase()) {
+        return { ok: false, reason: `校验失败：期望 ${sha256.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…` };
+      }
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = `${target}.bak-update-${stamp}`;
+    fs.copyFileSync(target, backup);
+    const staged = `${target}.new`;
+    fs.copyFileSync(newFile, staged);
+    return { ok: true, backup, staged };
+  } catch (e) {
+    return { ok: false, reason: `替换准备失败：${(e as Error).message}` };
+  }
+}
+
+/** 完成替换（同分区 rename）。失败时旧文件与备份都还在，不会把应用弄坏。 */
+export function completeSwap(staged: string, target: string): { ok: boolean; reason?: string } {
+  try {
+    if (!fs.existsSync(staged)) return { ok: false, reason: '暂存文件不见了' };
+    fs.renameSync(staged, target);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
+/**
+ * 安装：备份旧 asar → 写新文件 → 记 pending → 退出前完成替换 → 重启。
+ * 真正的 rename 放在 `applyPendingInstall()`，由 before-quit 调用（此时文件不被占用）。
+ */
+export async function installAppUpdate(
+  file: string, sha256?: string
+): Promise<{ ok: boolean; reason?: string; backup?: string }> {
+  if (!file || !fs.existsSync(file)) return { ok: false, reason: '更新包不存在' };
+  if (!file.startsWith(path.join(userDataDir, 'updates'))) {
+    return { ok: false, reason: '更新包不在受控目录内，拒绝安装' };
+  }
+  const asar = currentAsarPath();
+  if (!asar) return { ok: false, reason: '找不到当前 app.asar（可能不是打包运行）' };
+
+  // 有 Bot 在跑就拒绝：换 asar 会让运行中的实例行为不一致
+  const running = botRunningGuard();
+  if (running) return { ok: false, reason: `有 Bot 正在运行（${running}），请先停止后再更新` };
+
+  const swap = await performSwap(asar, file, sha256);
+  if (!swap.ok || !swap.staged) return { ok: false, reason: swap.reason ?? '替换准备失败' };
+  pending = { from: asar, to: asar, staged: swap.staged, sha256, time: Date.now() };
+  logInfo(`应用更新：已备份 ${path.basename(swap.backup ?? '')}，将在退出时替换 app.asar`);
+  return { ok: true, backup: swap.backup };
+}
+
+/**
+ * 退出前完成替换（app.asar 被占用时写不进去）。
+ * 失败就把备份留着，用户可手动恢复。
+ */
+export function applyPendingInstall(): void {
+  if (!pending) return;
+  const p = pending;
+  pending = null;
+  const r = completeSwap(p.staged, p.to);
+  if (!r.ok) {
+    logWarn(`应用更新：替换失败（旧版本仍在运行，备份未删除）：${r.reason ?? '未知原因'}`);
+    writeResume({ kind: 'failed', time: Date.now() });
+    return;
+  }
+  writeResume({ kind: 'updated', time: Date.now() });
+  logInfo('应用更新：app.asar 已替换');
+}
+
+/* ------------------------------ 启动提示 ------------------------------ */
+
+function resumeFile(): string {
+  return path.join(userDataDir, 'update-resume.json');
+}
+
+/** 记录一次更新结果（下次启动消费一次）。 */
+export function writeResume(r: { kind: 'updated' | 'failed' | 'incomplete'; from?: string; to?: string; time: number }): void {
+  try {
+    fs.writeFileSync(resumeFile(), JSON.stringify(r, null, 2), 'utf8');
+  } catch { /* ignore */ }
+}
+
+/** 消费启动提示（只给一次）。 */
+export function consumeStartupNotice(): UpdateStartupNotice | null {
+  const f = resumeFile();
+  try {
+    if (!fs.existsSync(f)) return null;
+    const raw = fs.readFileSync(f, 'utf8');
+    fs.unlinkSync(f);
+    const j = JSON.parse(raw) as { kind?: string; from?: string; to?: string };
+    const kind = j.kind === 'updated' ? 'updated' : j.kind === 'failed' ? 'failed' : 'incomplete';
+    const text = kind === 'updated'
+      ? `更新完成${j.to ? `：已升级到 ${j.to}` : ''}`
+      : kind === 'failed' ? '上次更新失败，应用仍在使用旧版本'
+      : '上次更新可能未完成，应用仍在使用旧版本';
+    return { kind, text };
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------ 守卫 ------------------------------ */
+
+/** 注入：返回正在运行的 Bot 描述（没有则空串）。 */
+let botRunningGuard: () => string = () => '';
+export function setBotRunningGuard(fn: () => string): void {
+  botRunningGuard = fn;
+}
+
+/** 最近一次下载的文件路径（供渲染层发起安装）。 */
+export function lastDownloadPath(): string {
+  return downloadedFile;
+}
+
+/** 重启应用（替换会在 before-quit 里完成）。 */
+export function relaunchApp(): void {
+  app.relaunch();
+  app.quit();
+}

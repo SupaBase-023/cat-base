@@ -197,7 +197,17 @@ const api: ShellApi = {
   chatAttachBytes: (items) => invoke('chat:attachBytes', items),
   chatMediaDataUrl: (p) => invoke('chat:mediaDataUrl', p),
   chatSaveImageAttachment: (dataUrl, prefix) => invoke('chat:saveImageAttachment', dataUrl, prefix),
-  onChatAttachmentAvailable: (cb) => subscribe('chat:attachment', cb)
+  onChatAttachmentAvailable: (cb) => subscribe('chat:attachment', cb),
+  updateSource: () => invoke('update:source'),
+  updateSetSource: (src) => invoke('update:setSource', src),
+  updateCheck: () => invoke('update:check'),
+  updateDownload: (url, sha256) => invoke('update:download', url, sha256),
+  updateInstall: (file, sha256) => invoke('update:install', file, sha256),
+  onUpdateProgress: (cb) => subscribe('update:progress', cb),
+  updateConsumeNotice: () => invoke('update:consumeNotice'),
+  updateLastDownload: () => invoke('update:lastDownload'),
+  updateRestart: () => invoke('update:restart'),
+  onUpdateNotice: (cb) => subscribe('update:notice', cb)
 };
 
 contextBridge.exposeInMainWorld('shellApi', api);

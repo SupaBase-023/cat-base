@@ -159,9 +159,11 @@ export function App(): JSX.Element {
       if (view === 'webui') setRoute('webui');
       else goConsole();
     });
+    // P2-3：上次更新的结果（成功 / 失败 / 未完成），启动后提示一次
+    const offUpdateNotice = api.onUpdateNotice((n) => pushToast(n.text, n.kind === 'updated' ? 'ok' : 'err'));
     return () => {
       offConfig(); offStatus(); offV3(); offLogs(); offToast(); offSettings();
-      offShortcut(); offTotp(); offView();
+      offShortcut(); offTotp(); offView(); offUpdateNotice();
     };
   }, [api, pushToast, refreshComponents, runShortcut, goConsole]);
 
