@@ -722,6 +722,20 @@ export interface ShellApi {
   chatEventsStop(): Promise<void>;
   onChatMessage(cb: (m: ChatMessage) => void): () => void;
   onChatEventStatus(cb: (s: ChatEventStatus) => void): () => void;
+
+  /* ---------------- 群文件（P2-6） ---------------- */
+  /** 列群文件（folderId 不传 = 根目录；传 '0' 也算根目录）。私聊会被拒绝。 */
+  groupFilesList(botId: string, convKey: string, folderId?: string): Promise<GroupFileListResult>;
+  /** 上传本机文件到群文件（filePath 是主进程可读的绝对路径）。 */
+  groupFilesUpload(botId: string, convKey: string, filePath: string, name: string, folderId?: string): Promise<ChatActionResult>;
+  /** 下载群文件到本地（<userData>/group-files/），返回落盘路径。 */
+  groupFilesDownload(botId: string, convKey: string, item: GroupFileItem): Promise<{ ok: boolean; reason?: string; savedPath?: string; bytes?: number }>;
+  /** 新建群文件目录。 */
+  groupFilesCreateFolder(botId: string, convKey: string, name: string, parentFolderId?: string): Promise<ChatActionResult>;
+  /** 重命名群文件 / 目录。 */
+  groupFilesRename(botId: string, convKey: string, fileId: string, newName: string): Promise<ChatActionResult>;
+  /** 删除群文件 / 目录。 */
+  groupFilesDelete(botId: string, convId: string, fileId: string): Promise<ChatActionResult>;
 }
 
 /* ============================ v3 扩展模型 ============================ */
@@ -1351,4 +1365,36 @@ export interface ChatSearchResult {
 export interface ChatEventStatus {
   on: boolean;
   text: string;
+}
+
+/* ============================ 群文件（P2-6） ============================ */
+
+/**
+ * 群文件条目（归一化后的统一形态）。
+ * 内核原始字段名不统一（file_id / folder_id、file_name / folder_name …），
+ * 归一化在主进程 `group-files.normalizeGroupFiles` 里做。
+ */
+export interface GroupFileItem {
+  /** file_id / folder_id */
+  id: string;
+  name: string;
+  /** 字节数（目录取 total_size，取不到为 0） */
+  size: number;
+  /** true = 目录 */
+  isDir: boolean;
+  /** 可下载直链（内核给了才有） */
+  url?: string;
+}
+
+/** 群文件容量（内核 get_group_file_system_info）。 */
+export interface GroupFileCapacity {
+  used?: number;
+  total?: number;
+}
+
+export interface GroupFileListResult {
+  ok: boolean;
+  reason?: string;
+  items: GroupFileItem[];
+  capacity?: GroupFileCapacity;
 }

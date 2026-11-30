@@ -858,6 +858,17 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .chat-forward-node { border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; background: var(--panel-2); }
 .chat-forward-text { font-size: 12.5px; margin-top: 5px; white-space: pre-wrap; word-break: break-word; color: var(--text); }
 
+/* ---------------- 群文件（P2-6） ---------------- */
+.chat-gf-modal { width: min(720px, 92vw); max-height: 82vh; }
+.chat-gf-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-gf-error { margin-bottom: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid #d9534f; color: #d9534f; font-size: 12px; }
+.chat-gf-list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 120px; }
+.chat-gf-item { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.chat-gf-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; border: 0; background: none; padding: 0; text-align: left; color: var(--text); font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-gf-name:hover { color: var(--accent-3); }
+.chat-gf-size { flex: none; min-width: 62px; text-align: right; }
+.chat-gf-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+
 /* ========================= 整页 Bot 配置 · Sakura Circuit v6 ========================= */
 /* 只做布局与排版：字段值、保存链路、状态机全部沿用原编辑 Modal。 */
 .config-page {

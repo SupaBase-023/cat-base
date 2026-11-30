@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  Bot, ChatAttachment, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage, ChatRetryPayload
+  Bot, ChatAttachment, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage, ChatRetryPayload,
+  GroupFileCapacity, GroupFileItem
 } from '../../shared/types';
 import { Card, Chip, Empty, Icon, PageHead } from '../ui';
 
@@ -34,6 +35,17 @@ function replyLabel(m: ChatMessage): string | null {
   if (m.replyTo) return `回复 #${m.replyTo}`;
   for (const s of m.segments) if (s.type === 'reply') return '回复消息';
   return null;
+}
+
+/** 字节数 → 人类可读（群文件列表 / 容量条用）。 */
+function fmtSize(bytes: number): string {
+  const b = Number(bytes);
+  if (!Number.isFinite(b) || b <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let v = b;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
 /** 发送失败的气泡（界面上保留并可重试）。 */
@@ -85,6 +97,26 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   const [dropActive, setDropActive] = useState(false);
   /** 发送失败的消息气泡（可重试）。 */
   const [failedMsgs, setFailedMsgs] = useState<FailedMsg[]>([]);
+  /* ---- 群文件（P2-6） ---- */
+  /** 群文件弹层是否打开。 */
+  const [gfOpen, setGfOpen] = useState(false);
+  /** 当前目录清单。 */
+  const [gfItems, setGfItems] = useState<GroupFileItem[]>([]);
+  /** 目录面包屑栈（末项 = 当前目录；空 = 根目录）。 */
+  const [gfStack, setGfStack] = useState<Array<{ id: string; name: string }>>([]);
+  /** 容量信息（内核给不出就为 null）。 */
+  const [gfCapacity, setGfCapacity] = useState<GroupFileCapacity | null>(null);
+  const [gfLoading, setGfLoading] = useState(false);
+  const [gfBusy, setGfBusy] = useState(false);
+  const [gfError, setGfError] = useState('');
+  /** 新建目录的输入框（打开中）。 */
+  const [gfNewFolder, setGfNewFolder] = useState(false);
+  const [gfNewName, setGfNewName] = useState('');
+  /** 正在重命名的条目 id + 输入值（不用原生 prompt）。 */
+  const [gfRenameId, setGfRenameId] = useState('');
+  const [gfRenameName, setGfRenameName] = useState('');
+  /** 待删除条目 id（弹出二次确认条）。 */
+  const [gfDeleteId, setGfDeleteId] = useState('');
 
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -98,6 +130,8 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   const forwardSeqRef = useRef(0);
   /** 订阅操作序号：让在途的 chatEventsStart 回包失效（QA P1-D）。 */
   const eventsSeqRef = useRef(0);
+  /** 群文件请求序号：弹层关闭 / 切会话后旧回包一律丢弃。 */
+  const gfSeqRef = useRef(0);
 
   useEffect(() => { botIdRef.current = botId; }, [botId]);
   useEffect(() => { convKeyRef.current = convKey; }, [convKey]);
@@ -497,6 +531,161 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     } catch (err) { if (epoch === epochRef.current) onToast((err as Error).message, 'err'); }
   };
 
+  /* ---------------------------- 群文件（P2-6） ---------------------------- */
+
+  /** 只有群聊才有群文件。 */
+  const isGroupConv = convKey.startsWith('group:');
+  /** 当前所在目录 id（空 = 根目录）。 */
+  const gfFolderId = gfStack.length ? gfStack[gfStack.length - 1].id : undefined;
+
+  /** 读某个目录的群文件。 */
+  const loadGf = useCallback(async (folderId?: string): Promise<void> => {
+    if (!botId || !convKey) return;
+    const seq = ++gfSeqRef.current;
+    setGfLoading(true);
+    setGfError('');
+    try {
+      const r = await api.groupFilesList(botId, convKey, folderId);
+      if (seq !== gfSeqRef.current) return;
+      if (!r.ok) { setGfError(r.reason ?? '读取群文件失败'); setGfItems([]); return; }
+      setGfItems(r.items ?? []);
+      setGfCapacity(r.capacity ?? null);
+    } catch (err) {
+      if (seq !== gfSeqRef.current) return;
+      setGfError((err as Error).message);
+    } finally {
+      if (seq === gfSeqRef.current) setGfLoading(false);
+    }
+  }, [api, botId, convKey]);
+
+  /** 打开群文件弹层（根目录）。 */
+  const openGf = (): void => {
+    if (!isGroupConv) { onToast('群文件仅支持群聊会话', 'err'); return; }
+    setGfOpen(true);
+    setGfStack([]);
+    setGfItems([]);
+    setGfCapacity(null);
+    setGfError('');
+    setGfNewFolder(false);
+    setGfNewName('');
+    setGfRenameId('');
+    setGfRenameName('');
+    setGfDeleteId('');
+    void loadGf(undefined);
+  };
+
+  const closeGf = (): void => { gfSeqRef.current += 1; setGfOpen(false); };
+
+  /** 进入子目录。 */
+  const enterGfFolder = (item: GroupFileItem): void => {
+    if (!item.isDir) return;
+    setGfStack((prev) => [...prev, { id: item.id, name: item.name }]);
+    void loadGf(item.id);
+  };
+
+  /** 返回上一级。 */
+  const goGfUp = (): void => {
+    if (gfStack.length === 0) return;
+    const next = gfStack.slice(0, -1);
+    setGfStack(next);
+    void loadGf(next.length ? next[next.length - 1].id : undefined);
+  };
+
+  /** 上传：复用系统文件选择框（chatPickFiles），再逐个传到群文件。 */
+  const uploadGf = async (): Promise<void> => {
+    if (gfBusy || !botId || !convKey) return;
+    setGfBusy(true);
+    try {
+      const picked = await api.chatPickFiles();
+      if (!picked.ok) { onToast(picked.reason ?? '选择文件失败', 'err'); return; }
+      if (!picked.attachments.length) return;
+      const errs: string[] = [];
+      for (const a of picked.attachments) {
+        const r = await api.groupFilesUpload(botId, convKey, a.path, a.name, gfFolderId);
+        if (!r.ok) errs.push(`${a.name}：${r.reason ?? '上传失败'}`);
+      }
+      if (errs.length) onToast(`上传失败：${errs.join('；')}`, 'err');
+      else onToast(`已上传 ${picked.attachments.length} 个文件到群文件`, 'ok');
+      void loadGf(gfFolderId);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setGfBusy(false);
+    }
+  };
+
+  /** 下载到本地。 */
+  const downloadGf = async (item: GroupFileItem): Promise<void> => {
+    if (gfBusy || !botId || !convKey) return;
+    setGfBusy(true);
+    try {
+      const r = await api.groupFilesDownload(botId, convKey, item);
+      if (!r.ok) { onToast(r.reason ?? '下载失败', 'err'); return; }
+      onToast(`已下载到 ${r.savedPath}`, 'ok');
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setGfBusy(false);
+    }
+  };
+
+  /** 新建目录。 */
+  const doCreateFolder = async (): Promise<void> => {
+    const name = gfNewName.trim();
+    if (!name) { onToast('目录名不能为空', 'err'); return; }
+    if (gfBusy || !botId || !convKey) return;
+    setGfBusy(true);
+    try {
+      const r = await api.groupFilesCreateFolder(botId, convKey, name, gfFolderId);
+      if (!r.ok) { onToast(r.reason ?? '新建目录失败', 'err'); return; }
+      setGfNewFolder(false);
+      setGfNewName('');
+      onToast(`已新建目录「${name}」`, 'ok');
+      void loadGf(gfFolderId);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setGfBusy(false);
+    }
+  };
+
+  /** 提交重命名。 */
+  const doRename = async (item: GroupFileItem): Promise<void> => {
+    const name = gfRenameName.trim();
+    if (!name) { onToast('新名字不能为空', 'err'); return; }
+    if (gfBusy || !botId || !convKey) return;
+    setGfBusy(true);
+    try {
+      const r = await api.groupFilesRename(botId, convKey, item.id, name);
+      if (!r.ok) { onToast(r.reason ?? '重命名失败', 'err'); return; }
+      setGfRenameId('');
+      setGfRenameName('');
+      onToast('已重命名', 'ok');
+      void loadGf(gfFolderId);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setGfBusy(false);
+    }
+  };
+
+  /** 确认删除（二次确认之后才走这里）。 */
+  const doDelete = async (item: GroupFileItem): Promise<void> => {
+    if (gfBusy || !botId || !convKey) return;
+    setGfBusy(true);
+    try {
+      const r = await api.groupFilesDelete(botId, convKey, item.id);
+      setGfDeleteId('');
+      if (!r.ok) { onToast(r.reason ?? '删除失败', 'err'); return; }
+      onToast(`已删除「${item.name}」`, 'ok');
+      void loadGf(gfFolderId);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setGfBusy(false);
+    }
+  };
+
   const switchBot = (next: string): void => {
     if (next === botId) return;
         epochRef.current += 1;      // 让所有在途请求失效
@@ -504,6 +693,9 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     msgSeqRef.current += 1;
     forwardSeqRef.current += 1;
     eventsSeqRef.current += 1;
+    gfSeqRef.current += 1;
+    setGfOpen(false);           // 群文件弹层跟着会话走，切 Bot 必须关
+    setGfStack([]);
     setBotId(next);
     setConvKey('');
     setConvs([]);              // 切 Bot 立即清掉上一个 Bot 的会话（QA P1-4）
@@ -546,6 +738,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     <button key={c.key} className={`chat-conv${c.key === convKey ? ' active' : ''}`}
       onClick={() => {
         epochRef.current += 1; msgSeqRef.current += 1; forwardSeqRef.current += 1;
+        gfSeqRef.current += 1; setGfOpen(false); setGfStack([]);
         setConvKey(c.key); setMessages([]); setSearchMode(false); setSearchResults([]);
         setSearching(false); setSending(false); setForwardNodes(null); setForwardLoading(false);
         setReplyTo(null); setConfirmClear(''); setAttachments([]);  // 附件不跨会话
@@ -682,6 +875,12 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                 </div>
                 <button className="btn btn-sm btn-ghost" onClick={() => void loadMessages(botId, convKey, true)}
                   title="从内核补拉最近历史并合并去重"><Icon name="cloud" size={13} /> 补拉历史</button>
+                {isGroupConv ? (
+                  <button className="btn btn-sm btn-ghost" onClick={openGf}
+                    title="群文件：浏览 / 上传 / 下载 / 新建目录 / 重命名 / 删除">
+                    <Icon name="folder" size={13} /> 群文件
+                  </button>
+                ) : null}
               </div>
 
               <div className="chat-messages" ref={messagesRef}>
@@ -837,6 +1036,104 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                   <div className="chat-forward-text">{n.text}</div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ---- 群文件（P2-6） ---- */}
+      {gfOpen ? (
+        <div className="chat-modal-mask" onClick={closeGf}>
+          <div className="chat-modal chat-gf-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <span className="strong">群文件{currentConv?.name ? ` · ${currentConv.name}` : ''}</span>
+              <button className="btn btn-ghost btn-icon btn-sm" onClick={closeGf}
+                aria-label="关闭"><Icon name="close" size={15} /></button>
+            </div>
+
+            <div className="row" style={{ gap: 8, marginBottom: 10 }}>
+              <button className="btn btn-sm" disabled={gfStack.length === 0 || gfLoading}
+                onClick={() => void goGfUp()} title="返回上一级">
+                <Icon name="left" size={13} /> 上一级
+              </button>
+              <span className="tiny chat-gf-path">
+                /{gfStack.length ? gfStack.map((s) => s.name).join(' / ') : '根目录'}
+              </span>
+              <div className="spacer" />
+              <button className="btn btn-sm" disabled={gfBusy} onClick={() => void uploadGf()}
+                title="从本机选择文件上传到群文件">
+                <Icon name="paperclip" size={13} /> 上传
+              </button>
+              <button className="btn btn-sm" disabled={gfBusy}
+                onClick={() => { setGfNewFolder(true); setGfNewName(''); }}>
+                <Icon name="plus" size={13} /> 新建目录
+              </button>
+              <button className="btn btn-sm btn-ghost" disabled={gfLoading}
+                onClick={() => void loadGf(gfFolderId)} title="刷新">
+                <Icon name="refresh" size={13} />
+              </button>
+            </div>
+
+            {gfNewFolder ? (
+              <div className="row" style={{ gap: 8, marginBottom: 8 }}>
+                <input className="input" style={{ flex: 1 }} placeholder="新目录名称" value={gfNewName}
+                  autoFocus onChange={(e) => setGfNewName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void doCreateFolder(); }} />
+                <button className="btn btn-sm btn-primary" disabled={gfBusy} onClick={() => void doCreateFolder()}>创建</button>
+                <button className="btn btn-sm" onClick={() => { setGfNewFolder(false); setGfNewName(''); }}>取消</button>
+              </div>
+            ) : null}
+
+            {gfError ? <div className="chat-gf-error">{gfError}</div> : null}
+
+            <div className="chat-gf-list">
+              {gfLoading ? <Empty icon="refresh" text="读取群文件中…" /> : null}
+              {!gfLoading && gfItems.length === 0 ? (
+                <Empty icon="folder" text="这个目录是空的" hint="点「上传」把本机文件放进来" />
+              ) : null}
+              {gfItems.map((it) => (
+                <div key={it.id} className="chat-gf-item">
+                  {gfRenameId === it.id ? (
+                    <div className="row" style={{ gap: 8, flex: 1 }}>
+                      <input className="input" style={{ flex: 1 }} value={gfRenameName} autoFocus
+                        onChange={(e) => setGfRenameName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void doRename(it); }} />
+                      <button className="btn btn-sm btn-primary" disabled={gfBusy} onClick={() => void doRename(it)}>保存</button>
+                      <button className="btn btn-sm" onClick={() => { setGfRenameId(''); setGfRenameName(''); }}>取消</button>
+                    </div>
+                  ) : (
+                    <>
+                      <button className="chat-gf-name" title={it.isDir ? '进入目录' : it.name}
+                        onClick={() => enterGfFolder(it)}>
+                        <Icon name={it.isDir ? 'folder' : 'box'} size={14} /> {it.name}
+                      </button>
+                      <span className="tiny chat-gf-size">{it.isDir ? '目录' : fmtSize(it.size)}</span>
+                      {gfDeleteId === it.id ? (
+                        <span className="row" style={{ gap: 6 }}>
+                          <span className="tiny">确认删除「{it.name}」？</span>
+                          <button className="btn btn-sm btn-primary" disabled={gfBusy} onClick={() => void doDelete(it)}>确认删除</button>
+                          <button className="btn btn-sm" onClick={() => setGfDeleteId('')}>取消</button>
+                        </span>
+                      ) : (
+                        <span className="row" style={{ gap: 6 }}>
+                          {it.isDir ? null : (
+                            <button className="btn btn-sm btn-ghost" disabled={gfBusy} onClick={() => void downloadGf(it)}>下载</button>
+                          )}
+                          <button className="btn btn-sm btn-ghost"
+                            onClick={() => { setGfRenameId(it.id); setGfRenameName(it.name); }}>重命名</button>
+                          <button className="btn btn-sm btn-ghost" onClick={() => setGfDeleteId(it.id)}>删除</button>
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="tiny chat-gf-foot">
+              {gfCapacity
+                ? `已用 ${fmtSize(gfCapacity.used ?? 0)} / 总量 ${fmtSize(gfCapacity.total ?? 0)}`
+                : '容量信息不可用（内核未提供）'}
             </div>
           </div>
         </div>

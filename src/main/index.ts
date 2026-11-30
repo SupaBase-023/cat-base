@@ -21,6 +21,7 @@ import { initRemoteBots } from './remote-bot';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents } from './chat';
+import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
@@ -63,6 +64,7 @@ function bootstrap(): void {
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
   initChat(app.getPath('userData'));
+  initGroupFiles(app.getPath('userData'));
   initAppFrameworkInstances(app.getPath('userData'));
   initScreenshots(app.getPath('userData'));
   initAppUpdate(app.getPath('userData'));

@@ -82,6 +82,10 @@ import {
 import {
   fetchChatMedia, pickMediaSource, defaultKernelCacheDirs, initChatMedia
 } from './chat-media';
+import {
+  groupFilesList, groupFilesUpload, groupFilesDownload, groupFilesCreateFolder,
+  groupFilesRename, groupFilesDelete
+} from './group-files';
 
 function send(channel: string, payload: unknown): void {
   const win = getMainWindow();
@@ -724,6 +728,20 @@ export function registerIpc(): void {
   // 截图直接进聊天草稿（与「保存到截图目录」并列的第二个出口）
   ipcMain.handle('chat:saveImageAttachment', (_e, dataUrl: string, prefix?: string) =>
     chatSaveImageAttachment(String(dataUrl ?? ''), prefix ? String(prefix) : undefined));
+
+  /* ---- P2-6 群文件（浏览 / 上传 / 下载 / 新建目录 / 重命名 / 删除） ---- */
+  ipcMain.handle('groupfiles:list', (_e, botId: string, convKey: string, folderId?: string) =>
+    groupFilesList(botId, convKey, folderId ? String(folderId) : undefined));
+  ipcMain.handle('groupfiles:upload', (_e, botId: string, convKey: string, filePath: string, name: string, folderId?: string) =>
+    groupFilesUpload(botId, convKey, String(filePath ?? ''), String(name ?? ''), folderId ? String(folderId) : undefined));
+  ipcMain.handle('groupfiles:download', (_e, botId: string, convKey: string, item: unknown) =>
+    groupFilesDownload(botId, convKey, (item ?? {}) as Parameters<typeof groupFilesDownload>[2]));
+  ipcMain.handle('groupfiles:createFolder', (_e, botId: string, convKey: string, name: string, parentFolderId?: string) =>
+    groupFilesCreateFolder(botId, convKey, String(name ?? ''), parentFolderId ? String(parentFolderId) : undefined));
+  ipcMain.handle('groupfiles:rename', (_e, botId: string, convKey: string, fileId: string, newName: string) =>
+    groupFilesRename(botId, convKey, String(fileId ?? ''), String(newName ?? '')));
+  ipcMain.handle('groupfiles:delete', (_e, botId: string, convId: string, fileId: string) =>
+    groupFilesDelete(botId, String(convId ?? ''), String(fileId ?? '')));
 
   /* ---- P2-3 应用内更新 ---- */
   ipcMain.handle('update:source', () => readUpdateSource());

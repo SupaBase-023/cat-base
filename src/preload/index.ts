@@ -200,6 +200,14 @@ const api: ShellApi = {
   chatMediaSource: (data) => invoke('chat:mediaSource', data),
   chatSaveImageAttachment: (dataUrl, prefix) => invoke('chat:saveImageAttachment', dataUrl, prefix),
   onChatAttachmentAvailable: (cb) => subscribe('chat:attachment', cb),
+
+  groupFilesList: (botId, convKey, folderId) => invoke('groupfiles:list', botId, convKey, folderId),
+  groupFilesUpload: (botId, convKey, filePath, name, folderId) => invoke('groupfiles:upload', botId, convKey, filePath, name, folderId),
+  groupFilesDownload: (botId, convKey, item) => invoke('groupfiles:download', botId, convKey, item),
+  groupFilesCreateFolder: (botId, convKey, name, parentFolderId) => invoke('groupfiles:createFolder', botId, convKey, name, parentFolderId),
+  groupFilesRename: (botId, convKey, fileId, newName) => invoke('groupfiles:rename', botId, convKey, fileId, newName),
+  groupFilesDelete: (botId, convId, fileId) => invoke('groupfiles:delete', botId, convId, fileId),
+
   updateSource: () => invoke('update:source'),
   updateSetSource: (src) => invoke('update:setSource', src),
   updateCheck: () => invoke('update:check'),
