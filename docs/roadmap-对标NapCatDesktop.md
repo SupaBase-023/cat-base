@@ -122,13 +122,15 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 
 接手时实测发现：本文此前记录的「P1 已交付」产物元数据**已被后续 4 轮迭代覆盖**，属于过时数据。现役交付物为：
 
-| 项 | 现役值（2026-11-28 实测） | 旧文档值（已作废） |
+| 项 | 现役值（2026-11-30 实测） | 旧文档值（已作废） |
 |---|---|---|
 | 路径 | `Q:\机器人\NapCat-Base-win-x64\resources\app.asar` | 同 |
-| 大小 | **10,836,155 B**（P2.1b 打包后） | 7,361,555 B |
-| SHA256 | `5CC9A5987CB96CEF69E007AE6CD5389C7AFA26303826C07468F06B955382BFE8` | `c63e6cf3…b9874` |
+| 大小 | **10,879,774 B**（P2.1c 打包后） | 7,361,555 B |
+| SHA256 | `2C5E1DBFE9C8F4B60F9976F4CB82107A565B28599BFC29DF0591BCFCDCAD398B` | `c63e6cf3…b9874` |
 | 渲染入口 | `index-BapTcDrs.js` | `index-CVYB7LV5.js` |
 
+> 历史：P2.1c 打包前的现役产物是 10,836,155 B / sha `5CC9A598…82BFE8`，
+> 已备份为 `app.asar.bak-P2.1c-20261130`。备份链未覆盖任何历史备份。
 > 历史：P2.0 打包前的现役产物是 9,919,989 B / sha `1A47FA69…84E53` / 入口 `index-DCIfpUvV.js`，
 > 已备份为 `app.asar.bak-P2.0-20261127`。备份链未覆盖任何历史备份。
 
@@ -282,6 +284,17 @@ QA 只读复验判定初版「不可交付」，核心是**协议层错误**而�
 | asar 打包脚本 | `scripts/build-asar.mjs` |
 | token 读取 | `src/main/bots.ts` 的 `readTokenFromRuntime` |
 | 接入点读取 | `src/main/bot-endpoints.ts` 的 `readBotEndpoints` |
+| **P2.0 详细文档** | `docs/P2.0-组件安装与版本兼容矩阵.md` |
+| **P2.1 详细文档** | `docs/P2.1-应用端框架对接.md` |
+| **一页纸现状（先看这个）** | `docs/现状.md` |
+| P2-0 兼容矩阵 / 体检 | `src/main/compat-matrix.ts`、`src/main/runtime-health.ts` |
+| P2-0 一键补齐接入点 | `src/main/endpoint-doctor.ts` |
+| P2-0 SnowCat 源码包源 | `src/main/snowcat-source.ts` |
+| P2-0 QQ 便携化 | `src/main/qq-portable.ts` |
+| **P2-1 框架注册表** | `src/main/app-frameworks.ts` |
+| **P2-1 一键对接编排** | `src/main/app-framework-connect.ts` |
+| **P2-1 实例管理** | `src/main/app-framework-instances.ts` |
+| P2-1 审计脚本 | `scripts/audit-p21-appframeworks.mjs`、`scripts/audit-p21-instances.mjs` |
 
 ---
 
