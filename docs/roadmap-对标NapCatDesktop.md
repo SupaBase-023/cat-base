@@ -127,7 +127,7 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 | 路径 | `Q:\机器人\NapCat-Base-win-x64\resources\app.asar` | 同 |
 | 大小 | **10,879,774 B**（P2.1c 打包后） | 7,361,555 B |
 | SHA256 | `2C5E1DBFE9C8F4B60F9976F4CB82107A565B28599BFC29DF0591BCFCDCAD398B` | `c63e6cf3…b9874` |
-| 渲染入口 | `index-BapTcDrs.js` | `index-CVYB7LV5.js` |
+| 渲染入口 | `index-BmB5u5am.js` | `index-CVYB7LV5.js` |
 
 > 历史：P2.1c 打包前的现役产物是 10,836,155 B / sha `5CC9A598…82BFE8`，
 > 已备份为 `app.asar.bak-P2.1c-20261130`。备份链未覆盖任何历史备份。
