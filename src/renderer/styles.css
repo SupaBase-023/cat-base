@@ -1047,3 +1047,10 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .compat-row .strong { min-width: 84px; font-size: 13px; }
 .health-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
 .health-line .strong { font-size: 12px; }
+
+/* ---- P2-1：应用端框架实例管理（组件页） ---- */
+.log-box {
+  background: #12141a; color: #d7dae0; border: 1px solid var(--line);
+  border-radius: var(--r); padding: 10px 12px; font-size: 12px;
+  line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+}

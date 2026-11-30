@@ -337,6 +337,27 @@ export interface FrameworkRuntimeCheck {
   venv?: string;
 }
 
+export type AppFrameworkInstanceState = 'stopped' | 'starting' | 'running' | 'error';
+
+export interface AppFrameworkInstanceRecord {
+  id: string;
+  name: string;
+  framework: AppFrameworkId;
+  root: string;
+  createdAt: number;
+  startCommand?: string;
+  pid?: number;
+  state: AppFrameworkInstanceState;
+  lastError?: string;
+  startedAt?: number;
+}
+
+export interface AppFrameworkInstanceOpResult {
+  ok: boolean;
+  reason?: string;
+  instance?: AppFrameworkInstanceRecord;
+}
+
 export interface AppFrameworkConnectResult {
   ok: boolean;
   /** 内核侧做了什么 */
@@ -534,6 +555,14 @@ export interface ShellApi {
   appFrameworksScan(root: string): Promise<AppFrameworkInstance[]>;
   /** 检查框架实例的运行环境是否就绪（只读） */
   appFrameworkRuntimeCheck(root: string, framework: AppFrameworkId): Promise<FrameworkRuntimeCheck>;
+  /** 应用端框架实例管理（新建 / 导入 / 启停 / 日志） */
+  appFrameworkInstancesList(): Promise<AppFrameworkInstanceRecord[]>;
+  appFrameworkInstanceCreate(input: { framework: AppFrameworkId; name: string; parentDir: string; startCommand?: string }): Promise<AppFrameworkInstanceOpResult>;
+  appFrameworkInstanceImport(dir: string): Promise<AppFrameworkInstanceOpResult>;
+  appFrameworkInstanceStart(id: string): Promise<AppFrameworkInstanceOpResult>;
+  appFrameworkInstanceStop(id: string): Promise<AppFrameworkInstanceOpResult>;
+  appFrameworkInstanceRemove(id: string): Promise<AppFrameworkInstanceOpResult>;
+  appFrameworkInstanceLog(id: string, lines?: number): Promise<{ file: string; text: string }>;
   /** 一键对接：把某只 Bot 的 OneBot 连接写进框架配置（内核侧接入点同步写好） */
   appFrameworkConnect(botId: string, instanceId: string): Promise<AppFrameworkConnectResult>;
   /** 官方 QQ 的最新版本与直链（官方 CDN 对脚本下载 403，只用于展示与浏览器打开） */

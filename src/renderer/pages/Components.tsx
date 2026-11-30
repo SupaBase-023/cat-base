@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
-  AppFrameworkInstance, AppInfo, ComponentInstallInput, ComponentProgress, ComponentSource, CompatOverview,
+  AppFrameworkId, AppFrameworkInstance, AppFrameworkInstanceRecord, AppInfo, ComponentInstallInput,
+  ComponentProgress, ComponentSource, CompatOverview,
   InstanceView, ManagedComponent, RuntimeHealth, StatusSnapshot
 } from '../../shared/types';
 import { Card, Chip, Dot, Icon, Modal, PageHead, fmtTime } from '../ui';
@@ -319,6 +320,220 @@ function AppFrameworkCard({
           </div>
         </div>
       ) : null}
+    </Card>
+  );
+}
+
+/**
+ * 应用端框架**实例管理**卡片（P2-1）：新建 / 导入 / 启停 / 看日志。
+ *
+ * 与上面「应用端框架」卡的区别：那张卡管的是「找到目录并对接」，
+ * 这张卡管的是「把框架实例当进程一样管起来」——启停和日志都归底座。
+ */
+const FW_CHOICES: Array<{ id: AppFrameworkId; name: string }> = [
+  { id: 'nonebot2', name: 'NoneBot2' },
+  { id: 'astrbot', name: 'AstrBot' },
+  { id: 'maibot', name: 'MaiBot' },
+  { id: 'karin', name: 'Karin' },
+  { id: 'koishi', name: 'Koishi' },
+  { id: 'yunzai', name: '云崽' },
+  { id: 'neobot', name: 'Neobot' }
+];
+
+function stateChip(state: AppFrameworkInstanceRecord['state']): JSX.Element {
+  if (state === 'running') return <Chip kind="ok"><Dot state="ok" />运行中</Chip>;
+  if (state === 'starting') return <Chip kind="plain"><Dot state="busy" />启动中</Chip>;
+  if (state === 'error') return <Chip kind="warn"><Dot state="err" />异常</Chip>;
+  return <Chip kind="plain"><Dot state="idle" />已停止</Chip>;
+}
+
+function AppFrameworkInstanceCard({
+  defaultRoot, onToast
+}: { defaultRoot: string; onToast: Props['onToast'] }): JSX.Element {
+  const api = window.shellApi;
+  const [items, setItems] = useState<AppFrameworkInstanceRecord[]>([]);
+  const [framework, setFramework] = useState<AppFrameworkId>('nonebot2');
+  const [name, setName] = useState('');
+  const [parentDir, setParentDir] = useState(defaultRoot);
+  const [importDir, setImportDir] = useState('');
+  const [busy, setBusy] = useState('');
+  const [logFor, setLogFor] = useState('');
+  const [logText, setLogText] = useState('');
+
+  const refresh = useCallback(async (): Promise<void> => {
+    try {
+      setItems(await api.appFrameworkInstancesList());
+    } catch { /* 读不到就保持空列表 */ }
+  }, [api]);
+
+  useEffect(() => { setParentDir((cur) => cur || defaultRoot); }, [defaultRoot]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const create = async (): Promise<void> => {
+    if (!name.trim()) { onToast('给实例起个名字', 'info'); return; }
+    if (!parentDir.trim()) { onToast('填一下实例要建在哪个目录', 'info'); return; }
+    setBusy('create');
+    try {
+      const r = await api.appFrameworkInstanceCreate({ framework, name: name.trim(), parentDir: parentDir.trim() });
+      if (r.ok) {
+        onToast(`已创建：${r.instance?.root ?? ''}（依赖要自己装，见下方提示）`, 'ok');
+        setName('');
+        await refresh();
+      } else {
+        onToast(r.reason ?? '创建失败', 'err');
+      }
+    } catch (e) {
+      onToast(`创建失败：${(e as Error).message}`, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const doImport = async (): Promise<void> => {
+    if (!importDir.trim()) { onToast('填要导入的目录', 'info'); return; }
+    setBusy('import');
+    try {
+      const r = await api.appFrameworkInstanceImport(importDir.trim());
+      if (r.ok) {
+        onToast(`已登记：${r.instance?.name ?? ''}`, 'ok');
+        setImportDir('');
+        await refresh();
+      } else {
+        onToast(r.reason ?? '导入失败', 'err');
+      }
+    } catch (e) {
+      onToast(`导入失败：${(e as Error).message}`, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const toggle = async (rec: AppFrameworkInstanceRecord): Promise<void> => {
+    setBusy(rec.id);
+    try {
+      const running = rec.state === 'running' || rec.state === 'starting';
+      const r = running
+        ? await api.appFrameworkInstanceStop(rec.id)
+        : await api.appFrameworkInstanceStart(rec.id);
+      if (!r.ok) onToast(r.reason ?? '操作失败', 'err');
+      else onToast(running ? '已停止' : '已启动', 'ok');
+      await refresh();
+    } catch (e) {
+      onToast(`操作失败：${(e as Error).message}`, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const remove = async (rec: AppFrameworkInstanceRecord): Promise<void> => {
+    setBusy(rec.id);
+    try {
+      const r = await api.appFrameworkInstanceRemove(rec.id);
+      if (r.ok) {
+        onToast('已从列表移除（目录和文件都保留）', 'ok');
+        if (logFor === rec.id) { setLogFor(''); setLogText(''); }
+        await refresh();
+      } else {
+        onToast(r.reason ?? '移除失败', 'err');
+      }
+    } catch (e) {
+      onToast(`移除失败：${(e as Error).message}`, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const showLog = async (rec: AppFrameworkInstanceRecord): Promise<void> => {
+    setLogFor(rec.id);
+    setBusy(rec.id);
+    try {
+      const r = await api.appFrameworkInstanceLog(rec.id, 300);
+      setLogText(r.text);
+    } catch (e) {
+      setLogText(`读日志失败：${(e as Error).message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <Card className="comp-compat" style={{ marginTop: 14 }}>
+      <div className="section-head" style={{ marginBottom: 10 }}>
+        <span className="section-bar" />
+        <span className="section-title">框架实例管理</span>
+        <span className="tiny faint" style={{ marginLeft: 'auto' }}>
+          新建 / 导入 / 启停 / 日志
+        </span>
+      </div>
+
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <select className="select" value={framework} onChange={(e) => setFramework(e.target.value as AppFrameworkId)} style={{ minWidth: 150 }}>
+          {FW_CHOICES.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </select>
+        <input
+          className="input" value={name} onChange={(e) => setName(e.target.value)}
+          placeholder="实例名（如 my-bot）" style={{ minWidth: 170 }}
+        />
+        <input
+          className="input mono" value={parentDir} onChange={(e) => setParentDir(e.target.value)}
+          placeholder="建在哪个目录下" style={{ minWidth: 260, flex: 1 }}
+        />
+        <button className="btn btn-sm btn-primary" onClick={() => void create()} disabled={busy === 'create'}>
+          {busy === 'create' ? '创建中…' : '新建实例'}
+        </button>
+      </div>
+
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+        <input
+          className="input mono" value={importDir} onChange={(e) => setImportDir(e.target.value)}
+          placeholder="导入已有框架目录（绝对路径）" style={{ minWidth: 320, flex: 1 }}
+        />
+        <button className="btn btn-sm" onClick={() => void doImport()} disabled={busy === 'import'}>
+          {busy === 'import' ? '导入中…' : '导入目录'}
+        </button>
+      </div>
+
+      {items.length > 0 ? (
+        <div style={{ marginTop: 12 }}>
+          {items.map((rec) => (
+            <div key={rec.id} className="compat-row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
+              {stateChip(rec.state)}
+              <span className="strong" style={{ minWidth: 130 }}>{rec.name}</span>
+              <Chip kind="plain">{FW_CHOICES.find((f) => f.id === rec.framework)?.name ?? rec.framework}</Chip>
+              <span className="tiny faint mono" style={{ flex: 1, minWidth: 200 }}>{rec.root}</span>
+              {rec.pid ? <span className="tiny faint mono">pid {rec.pid}</span> : null}
+              <button
+                className="btn btn-sm"
+                disabled={Boolean(busy)}
+                onClick={() => void toggle(rec)}
+              >
+                {busy === rec.id ? '处理中…' : (rec.state === 'running' || rec.state === 'starting' ? '停止' : '启动')}
+              </button>
+              <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => void showLog(rec)}>日志</button>
+              <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => void remove(rec)}>移除</button>
+              {rec.lastError ? (
+                <span className="tiny" style={{ color: 'var(--danger)' }}>{rec.lastError}</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="tiny faint" style={{ marginTop: 10 }}>
+          还没有登记过实例。可以「新建实例」生成骨架，或「导入目录」登记一个已有的框架项目。
+        </div>
+      )}
+
+      {logFor ? (
+        <div style={{ marginTop: 10 }}>
+          <div className="tiny faint" style={{ marginBottom: 4 }}>实例日志（最后 300 行）</div>
+          <pre className="log-box mono" style={{ maxHeight: 260, overflow: 'auto', margin: 0 }}>{logText}</pre>
+        </div>
+      ) : null}
+
+      <div className="tiny faint" style={{ marginTop: 10 }}>
+        新建只生成**能识别的最小骨架**，不替你装依赖（很慢，你自己决定何时跑）。Karin / Koishi / 云崽 的配置是 YAML 或 JS，
+        底座不自动改写，只会把「该填什么」显示出来让你自己贴。
+      </div>
     </Card>
   );
 }
@@ -742,6 +957,7 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
       </Card>
 
       <AppFrameworkCard defaultRoot={root} onToast={onToast} />
+      <AppFrameworkInstanceCard defaultRoot={root} onToast={onToast} />
 
       <div className="section" style={{ marginTop: 14 }}>
         <div className="section-head">

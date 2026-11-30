@@ -21,6 +21,7 @@ import { initRemoteBots } from './remote-bot';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, stopChatEvents } from './chat';
+import { initAppFrameworkInstances } from './app-framework-instances';
 import { stopEventStreamPublic } from './debug-console';
 
 function notifyRenderer(channel: string, payload: unknown): void {
@@ -55,6 +56,7 @@ function bootstrap(): void {
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
   initChat(app.getPath('userData'));
+initAppFrameworkInstances(app.getPath('userData'));
   registerIpc();
   setConfigChangeListener((bundle) => notifyRenderer('config:changed', bundle));
 

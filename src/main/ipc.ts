@@ -39,6 +39,12 @@ import { fetchQqOfficialInfo } from './qq-portable';
 import { checkFrameworkRuntime, scanAppFrameworks } from './app-frameworks';
 import { connectBotToFramework } from './app-framework-connect';
 import {
+  appFrameworkInstanceLog, createAppFrameworkInstance, importAppFrameworkInstance,
+  listAppFrameworkInstances, removeAppFrameworkInstance,
+  startAppFrameworkInstance, stopAppFrameworkInstance
+} from './app-framework-instances';
+import type { AppFrameworkId } from '../shared/types';
+import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
   restoreComponent, setUpdateSettings, uninstallComponent, updateSettings
@@ -412,6 +418,22 @@ export function registerIpc(): void {
   ipcMain.handle('appframeworks:scan', (_e, root: string) => scanAppFrameworks(String(root ?? '')));
   ipcMain.handle('appframeworks:runtimeCheck', (_e, root: string, framework: string) =>
     checkFrameworkRuntime(String(root ?? ''), (framework === 'nonebot2' || framework === 'maibot' ? framework : 'astrbot') as 'nonebot2' | 'maibot' | 'astrbot'));
+  ipcMain.handle('appframeworks:instancesList', () => listAppFrameworkInstances());
+  ipcMain.handle('appframeworks:instanceCreate', (_e, input: { framework: string; name: string; parentDir: string; startCommand?: string }) =>
+    createAppFrameworkInstance({
+      framework: (input?.framework === 'maibot' || input?.framework === 'astrbot' || input?.framework === 'karin'
+        || input?.framework === 'koishi' || input?.framework === 'yunzai' || input?.framework === 'neobot'
+        ? input.framework : 'nonebot2') as AppFrameworkId,
+      name: String(input?.name ?? ''),
+      parentDir: String(input?.parentDir ?? ''),
+      startCommand: String(input?.startCommand ?? '')
+    }));
+  ipcMain.handle('appframeworks:instanceImport', (_e, dir: string) => importAppFrameworkInstance(String(dir ?? '')));
+  ipcMain.handle('appframeworks:instanceStart', (_e, id: string) => startAppFrameworkInstance(String(id ?? '')));
+  ipcMain.handle('appframeworks:instanceStop', (_e, id: string) => stopAppFrameworkInstance(String(id ?? '')));
+  ipcMain.handle('appframeworks:instanceRemove', (_e, id: string) => removeAppFrameworkInstance(String(id ?? '')));
+  ipcMain.handle('appframeworks:instanceLog', (_e, id: string, lines?: number) =>
+    appFrameworkInstanceLog(String(id ?? ''), Number(lines) > 0 ? Number(lines) : 200));
   ipcMain.handle('appframeworks:connect', (_e, botId: string, instanceId: string) =>
     connectBotToFramework(String(botId ?? ''), String(instanceId ?? '')));
   ipcMain.handle('components:qqOfficial', async () => {
