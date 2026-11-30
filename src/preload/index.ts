@@ -166,6 +166,9 @@ const api: ShellApi = {
   remoteBotControl: (profileId, dir, action, secret) => invoke('remote:bot:control', profileId, dir, action, secret),
   remoteBotLogs: (profileId, dir, lines, secret) => invoke('remote:bot:logs', profileId, dir, lines, secret),
   remoteForget: (profileId) => invoke('remote:forget', profileId),
+  remoteTunnelStart: (profileId, remotePort, secret) => invoke('remote:tunnel:start', profileId, remotePort, secret),
+  remoteTunnelStop: (id) => invoke('remote:tunnel:stop', id),
+  remoteTunnelList: () => invoke('remote:tunnel:list'),
 
   terminalList: () => invoke('terminal:list'),
   terminalCreate: (kind, botId) => invoke('terminal:create', kind, botId),

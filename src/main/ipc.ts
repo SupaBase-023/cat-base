@@ -63,6 +63,8 @@ import type {
   RemoteDeployInput, RemotePhase, RemoteSecret
 } from '../shared/types';
 import { deployRemote, probeRemote } from './remote-deploy';
+import { deployDockerRemote } from './remote-docker';
+import { listTunnels, startTunnel, stopTunnel } from './remote-tunnel';
 import { sshCapability } from './remote-exec';
 import {
   clearRemoteBot, getRemoteBot, remoteControl, remoteLogs, remoteStatus, saveRemoteBot
@@ -276,7 +278,10 @@ export function registerIpc(): void {
         opId: input.opId, remoteId: input.id, phase, percent: Math.round(percent), message
       });
     };
-    const result = await deployRemote(profile, input, emit, remoteOps);
+    // P2-9：Docker 部署走独立编排；其余走原生部署
+    const result = input.mode === 'docker'
+      ? await deployDockerRemote(profile, input, emit, remoteOps)
+      : await deployRemote(profile, input, emit, remoteOps);
     if (result.host?.fingerprint && !profile.knownFingerprint) {
       saveRemote({ ...profile, knownFingerprint: result.host.fingerprint });
     }
@@ -335,6 +340,15 @@ export function registerIpc(): void {
     clearRemoteBot(profileId);
     return true;
   });
+
+  /* ---- P2-9 跨机端口转发（SSH 隧道） ---- */
+  ipcMain.handle('remote:tunnel:start', async (_e, profileId: string, remotePort: number, secret?: RemoteSecret) => {
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!profile) return { ok: false, reason: `找不到远端档案：${profileId}` };
+    return startTunnel(profile, secret, Number(remotePort));
+  });
+  ipcMain.handle('remote:tunnel:stop', (_e, id: string) => stopTunnel(String(id ?? '')));
+  ipcMain.handle('remote:tunnel:list', () => listTunnels());
 
   ipcMain.handle('v3:info', () => appInfo());
 

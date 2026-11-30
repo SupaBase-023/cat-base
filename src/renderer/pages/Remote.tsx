@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   RemoteBotRecord, RemoteDeployResult, RemoteHostInfo, RemoteProfile,
-  RemoteProgress, RemoteRuntimeStatus, RemoteSecret
+  RemoteProgress, RemoteRuntimeStatus, RemoteSecret, RemoteTunnelInfo
 } from '../../shared/types';
 import { Card, Chip, Empty, Icon, Modal, PageHead } from '../ui';
 
@@ -104,12 +104,84 @@ interface DeployProps {
   onToast: Props['onToast'];
 }
 
+interface TunnelRequest {
+  profile: RemoteProfile;
+}
+
+/**
+ * 端口转发弹窗：把远端端口（如 OneBot 的 3000）通过 SSH 隧道映射到本机 127.0.0.1，
+ * 这样本机的应用端框架就能安全地连远端 Bot，不必把远端端口暴露到公网。
+ */
+function TunnelModal({ req, onClose, onToast }: {
+  req: TunnelRequest;
+  onClose: () => void;
+  onToast: Props['onToast'];
+}): JSX.Element {
+  const api = window.shellApi;
+  const [port, setPort] = useState('3000');
+  const [busy, setBusy] = useState(false);
+  const [secret, setSecret] = useState<RemoteSecret | null>(null);
+
+  const start = async (): Promise<void> => {
+    const p = Number(port);
+    if (!Number.isInteger(p) || p <= 0 || p > 65535) { onToast('端口不合法', 'err'); return; }
+    setBusy(true);
+    try {
+      const r = await api.remoteTunnelStart(req.profile.id, p, secret ?? undefined);
+      if (!r.ok) { onToast(r.reason ?? '转发启动失败', 'err'); return; }
+      onToast(`已建立转发：127.0.0.1:${r.info!.localPort} → ${req.profile.host}:${p}`, 'ok');
+      onClose();
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`端口转发 · ${req.profile.name}`}
+      onClose={() => { if (!busy) onClose(); }}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>取消</button>
+          <button className="btn btn-primary" onClick={() => void start()} disabled={busy}>
+            {busy ? '建立中…' : '建立转发'}
+          </button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="field">
+          <span className="field-label">远端端口</span>
+          <input className="input mono" value={port} onChange={(e) => setPort(e.target.value)} disabled={busy}
+            placeholder="3000" />
+          <span className="field-hint">
+            OneBot 的 action 端口通常是 3000，SSE 是 3002。本机会随机挑一个空闲端口，只监听 127.0.0.1。
+          </span>
+        </div>
+        {req.profile.authMethod === 'password' ? (
+          <div className="field">
+            <span className="field-label">SSH 密码（不落盘）</span>
+            <input className="input" type="password" value={secret?.password ?? ''}
+              onChange={(e) => setSecret({ password: e.target.value })} disabled={busy} />
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
 function DeployModal({ profile, secret, onClose, onDone, onToast }: DeployProps): JSX.Element {
   const api = window.shellApi;
   const [archive, setArchive] = useState('');
   const [remoteDir, setRemoteDir] = useState('');
   const [start, setStart] = useState(true);
   const [startCommand, setStartCommand] = useState('node napcat.mjs');
+  const [mode, setMode] = useState<'native' | 'docker'>('native');
+  const [dockerImage, setDockerImage] = useState('napcat/napcat:latest');
+  const [dockerWebui, setDockerWebui] = useState('6099');
+  const [dockerOnebot, setDockerOnebot] = useState('3000');
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<RemoteProgress | null>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -149,7 +221,15 @@ function DeployModal({ profile, secret, onClose, onDone, onToast }: DeployProps)
       archivePath: archive,
       remoteDir: remoteDir.trim() || undefined,
       start,
-      startCommand: startCommand.trim() || undefined
+      startCommand: startCommand.trim() || undefined,
+      mode,
+      ...(mode === 'docker'
+        ? {
+          dockerImage: dockerImage.trim() || undefined,
+          dockerWebuiPort: Number(dockerWebui) || undefined,
+          dockerOnebotPort: Number(dockerOnebot) || undefined
+        }
+        : {})
     });
     setRunning(false);
     setResult(r);
@@ -193,16 +273,55 @@ function DeployModal({ profile, secret, onClose, onDone, onToast }: DeployProps)
         </div>
 
         <div className="field">
-          <span className="field-label">3 · 上传后怎么办</span>
+          <span className="field-label">3 · 部署方式</span>
+          <div className="row" style={{ gap: 10 }}>
+            <label className="row tiny" style={{ gap: 6 }}>
+              <input type="radio" checked={mode === 'native'} onChange={() => setMode('native')} disabled={running} />
+              原生（start.sh + node）
+            </label>
+            <label className="row tiny" style={{ gap: 6 }}>
+              <input type="radio" checked={mode === 'docker'} onChange={() => setMode('docker')} disabled={running} />
+              Docker（compose）
+            </label>
+          </div>
+          <span className="field-hint">
+            原生：直接在远端跑进程，需要远端有 Node.js。Docker：跑在容器里，需要远端有 Docker + Compose v2 且 daemon 在运行。
+          </span>
+        </div>
+
+        {mode === 'docker' ? (
+          <div className="field">
+            <span className="field-label">4 · Docker 参数</span>
+            <div className="row" style={{ gap: 10 }}>
+              <input className="input mono" value={dockerImage} onChange={(e) => setDockerImage(e.target.value)}
+                disabled={running} placeholder="napcat/napcat:latest" style={{ flex: 1 }} />
+              <input className="input mono" value={dockerWebui} onChange={(e) => setDockerWebui(e.target.value)}
+                disabled={running} style={{ width: 90 }} title="宿主侧 WebUI 端口" />
+              <input className="input mono" value={dockerOnebot} onChange={(e) => setDockerOnebot(e.target.value)}
+                disabled={running} style={{ width: 90 }} title="宿主侧 OneBot 端口" />
+            </div>
+            <span className="field-hint">
+              镜像只提供运行环境；实际跑的仍是上传的本地包（compose 把 ./app 挂到容器 /app）。
+              两个端口分别是宿主侧 WebUI 与 OneBot 端口。
+            </span>
+          </div>
+        ) : null}
+
+        <div className="field">
+          <span className="field-label">{mode === 'docker' ? '5' : '4'} · 上传后怎么办</span>
           <div className="row" style={{ gap: 10 }}>
             <label className="row tiny" style={{ gap: 6 }}>
               <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} disabled={running} />
               立即在后台启动
             </label>
             <input className="input mono" value={startCommand} onChange={(e) => setStartCommand(e.target.value)}
-              disabled={running || !start} style={{ flex: 1 }} placeholder="node napcat.mjs" />
+              disabled={running || !start || mode === 'docker'} style={{ flex: 1 }} placeholder="node napcat.mjs" />
           </div>
-          <span className="field-hint">启动会写一个 start.sh 到目标目录，日志在同目录 napcat-base.log。</span>
+          <span className="field-hint">
+            {mode === 'docker'
+              ? 'Docker 模式始终执行 docker compose up -d（不写 start.sh）。'
+              : '启动会写一个 start.sh 到目标目录，日志在同目录 napcat-base.log。'}
+          </span>
         </div>
 
         {progress ? (
@@ -272,6 +391,9 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
   const [statuses, setStatuses] = useState<Record<string, RemoteRuntimeStatus>>({});
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [logs, setLogs] = useState<{ profile: RemoteProfile; dir: string; text: string; loading: boolean } | null>(null);
+  /** P2-9：端口转发 */
+  const [tunnelTarget, setTunnelTarget] = useState<RemoteProfile | null>(null);
+  const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
   /** 远端能力自检（A4）：本机能不能用远端功能、为什么不能用，开页就说清楚 */
   const [cap, setCap] = useState<{ ok: boolean; detail: string; reason?: string } | null>(null);
   /** 本次运行期间记住密码：只在内存里，关掉应用就没了 */
@@ -281,7 +403,15 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
     void api.remoteCapability().then(setCap).catch((e: Error) => {
       setCap({ ok: false, detail: '', reason: `能力自检失败：${e.message}` });
     });
+    void api.remoteTunnelList().then(setTunnels).catch(() => undefined);
   }, [api]);
+
+  /** 关闭一条端口转发。 */
+  const closeTunnel = async (id: string): Promise<void> => {
+    await api.remoteTunnelStop(id);
+    setTunnels(await api.remoteTunnelList());
+    onToast('已关闭转发', 'ok');
+  };
 
   const askSecret = useCallback((profile: RemoteProfile, purpose: 'probe' | 'deploy' | 'control' | 'logs'): Promise<RemoteSecret | null> =>
     new Promise((resolve) => {
@@ -475,6 +605,23 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
         </div>
       ) : null}
 
+      {tunnels.length > 0 ? (
+        <Card style={{ marginBottom: 12 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="strong">端口转发</span>
+            {tunnels.map((t) => (
+              <span key={t.id} className="chat-attach" style={{ borderColor: 'var(--accent-3)' }}>
+                127.0.0.1:{t.localPort} → {remotes.find((r) => r.id === t.profileId)?.name ?? t.profileId}:{t.remotePort}
+                <button onClick={() => void closeTunnel(t.id)} aria-label="关闭转发"><Icon name="close" size={11} /></button>
+              </span>
+            ))}
+          </div>
+          <div className="tiny faint" style={{ marginTop: 6 }}>
+            本机框架连 <span className="mono">127.0.0.1:{tunnels[0].localPort}</span> 即可访问远端 Bot，不需要把远端端口暴露到公网。
+          </div>
+        </Card>
+      ) : null}
+
       {remotes.length === 0 ? (
         <Card>
           <Empty icon="server" text="还没有远端主机" hint="如果你只在当前这台电脑上跑 Bot，这一步可以跳过；要把 Bot 放到服务器上再添加" />
@@ -519,6 +666,9 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
                       {probing === r.id ? '体检中…' : '环境体检'}
                     </button>
                     <button className="btn btn-sm btn-primary" onClick={() => void startProbe(r, 'deploy')}>部署到这里</button>
+                    <button className="btn btn-sm" onClick={() => setTunnelTarget(r)} title="把远端端口通过 SSH 隧道映射到本机">
+                      <Icon name="link" size={13} /> 端口转发
+                    </button>
                     <button className="btn btn-sm btn-ghost" onClick={() => setForm({
                       id: r.id, name: r.name, host: r.host, port: String(r.port),
                       username: r.username, authMethod: r.authMethod,
@@ -676,6 +826,17 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
           loading={logs.loading}
           onRefresh={() => void refreshLogs()}
           onClose={() => setLogs(null)}
+        />
+      ) : null}
+
+      {tunnelTarget ? (
+        <TunnelModal
+          req={{ profile: tunnelTarget }}
+          onClose={() => {
+            setTunnelTarget(null);
+            void api.remoteTunnelList().then(setTunnels).catch(() => undefined);
+          }}
+          onToast={onToast}
         />
       ) : null}
     </div>

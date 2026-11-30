@@ -643,6 +643,14 @@ export interface ShellApi {
   remoteBotLogs(profileId: string, dir: string, lines: number, secret?: RemoteSecret): Promise<RemoteLogsResult>;
   remoteForget(profileId: string): Promise<boolean>;
 
+  /* ---- P2-9 远端 Docker 部署 + 跨机端口转发 ---- */
+  /** 建立跨机端口转发（本地 127.0.0.1:<local> → 远端 127.0.0.1:<remote>）。 */
+  remoteTunnelStart(profileId: string, remotePort: number, secret?: RemoteSecret): Promise<{ ok: boolean; reason?: string; info?: RemoteTunnelInfo }>;
+  /** 停止一条转发。 */
+  remoteTunnelStop(id: string): Promise<boolean>;
+  /** 当前所有转发。 */
+  remoteTunnelList(): Promise<RemoteTunnelInfo[]>;
+
   /* ---------------- 内嵌终端（P0） ---------------- */
   terminalList(): Promise<TerminalSession[]>;
   terminalCreate(kind: TerminalCwdKind, botId?: string): Promise<TerminalSession | { error: string }>;
@@ -1136,6 +1144,14 @@ export interface RemoteDeployInput {
   start?: boolean;
   /** 启动命令，默认 node napcat.mjs */
   startCommand?: string;
+  /** 部署模式：原生（start.sh + node）或 Docker（compose） */
+  mode?: 'native' | 'docker';
+  /** Docker 镜像，默认 napcat/napcat:latest */
+  dockerImage?: string;
+  /** 宿主侧 WebUI 端口（映射到容器 6099） */
+  dockerWebuiPort?: number;
+  /** 宿主侧 OneBot 端口（映射到容器 3000） */
+  dockerOnebotPort?: number;
 }
 
 export interface RemoteDeployResult {
@@ -1144,6 +1160,17 @@ export interface RemoteDeployResult {
   remoteDir?: string;
   log?: string;
   host?: RemoteHostInfo;
+}
+
+/** 跨机端口转发（SSH 隧道）。 */
+export interface RemoteTunnelInfo {
+  id: string;
+  profileId: string;
+  /** 本机监听端口（127.0.0.1） */
+  localPort: number;
+  /** 远端目标端口 */
+  remotePort: number;
+  startedAt: number;
 }
 
 /* ---------------------------- 远端运行时控制 ---------------------------- */
