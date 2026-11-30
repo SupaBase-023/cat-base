@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  Bot, ChatAttachment, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage
+  Bot, ChatAttachment, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage, ChatRetryPayload
 } from '../../shared/types';
 import { Card, Chip, Empty, Icon, PageHead } from '../ui';
 
@@ -36,20 +36,14 @@ function replyLabel(m: ChatMessage): string | null {
   return null;
 }
 
-/**
- * 收到的图片：内核给的可能是 http 直链，也可能是本机缓存路径。
- * http 直链直接用；本机路径要主进程读成 dataURL（渲染层不能直接读本地文件）。
- */
-function imageSrcOf(m: ChatMessage): { url?: string; local?: string } {
-  for (const s of m.segments) {
-    if (s.type !== 'image') continue;
-    const url = String(s.data?.url ?? '').trim();
-    const file = String(s.data?.file ?? '').trim();
-    if (/^https?:\/\//i.test(url)) return { url };
-    if (file && !/^(base64:\/\/|https?:\/\/)/i.test(file)) return { local: file };
-    if (file) return { url: file };
-  }
-  return {};
+/** 发送失败的气泡（界面上保留并可重试）。 */
+interface FailedMsg {
+  id: string;
+  botId: string;
+  convKey: string;
+  text: string;
+  reason: string;
+  payload: ChatRetryPayload;
 }
 
 export function ChatPage({ onToast }: Props): JSX.Element {
@@ -89,6 +83,8 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   /** 输入框是否正在拖拽悬停（用于高亮提示） */
   const [dropActive, setDropActive] = useState(false);
+  /** 发送失败的消息气泡（可重试）。 */
+  const [failedMsgs, setFailedMsgs] = useState<FailedMsg[]>([]);
 
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -212,32 +208,40 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     if (!searchMode && messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
   }, [messages, searchMode]);
 
-  /* ---------------------------- 收到图片的显示 ---------------------------- */
-  /** 本机图片路径 → dataURL 缓存（避免每次渲染都读盘）。 */
-  const [imgCache, setImgCache] = useState<Record<string, string>>({});
+  /* ---------------------------- 收到图片/语音的显示 ---------------------------- */
+  /** 每条消息的媒体：`<msgId>` → { images: dataURL[], audios: dataURL[] }。 */
+  const [mediaByMsg, setMediaByMsg] = useState<Record<string, { images: string[]; audios: string[] }>>({});
+  /** 大图查看（点击图片放大）。 */
+  const [lightbox, setLightbox] = useState<string | null>(null);
+
   useEffect(() => {
-    const wanted = new Set<string>();
-    for (const m of messages) {
-      const { local } = imageSrcOf(m);
-      if (local) wanted.add(local);
-    }
-    const missing = [...wanted].filter((p) => !(p in imgCache));
-    if (missing.length === 0) return;
     let cancelled = false;
-    void (async () => {
-      const pairs = await Promise.all(missing.map(async (p) => {
-        try {
-          const r = await api.chatMediaDataUrl(p);
-          return r.ok && r.dataUrl ? ([p, r.dataUrl] as const) : null;
-        } catch { return null; }
-      }));
-      if (cancelled) return;
-      const okPairs = pairs.filter((x): x is readonly [string, string] => x !== null);
-      if (okPairs.length === 0) return;
-      setImgCache((prev) => ({ ...prev, ...Object.fromEntries(okPairs) }));
-    })();
+    const load = async (): Promise<void> => {
+      for (const m of messages) {
+        if (mediaByMsg[m.id]) continue;
+        const imageSegs = m.segments.filter((s) => s.type === 'image');
+        const audioSegs = m.segments.filter((s) => s.type === 'record');
+        if (!imageSegs.length && !audioSegs.length) continue;
+        const fetchOne = async (data: Record<string, unknown> | undefined, kind: 'image' | 'audio'): Promise<string | null> => {
+          try {
+            const srcRes = await api.chatMediaSource(data ?? {});
+            if (!srcRes.ok || !srcRes.source) return null;
+            const r = await api.chatMediaFetch(srcRes.source, kind);
+            return r.ok && r.dataUrl ? r.dataUrl : null;
+          } catch { return null; }
+        };
+        const imgResults = await Promise.all(imageSegs.map((s) => fetchOne(s.data, 'image')));
+        const audResults = await Promise.all(audioSegs.map((s) => fetchOne(s.data, 'audio')));
+        const images = imgResults.filter((x): x is string => x !== null);
+        const audios = audResults.filter((x): x is string => x !== null);
+        if (cancelled) return;
+        if (!images.length && !audios.length) continue;
+        setMediaByMsg((prev) => ({ ...prev, [m.id]: { images, audios } }));
+      }
+    };
+    void load();
     return () => { cancelled = true; };
-  }, [messages, api, imgCache]);
+  }, [messages, api, mediaByMsg]);
 
   /* ---------------------------- 操作 ---------------------------- */
   /**
@@ -300,7 +304,26 @@ export function ChatPage({ onToast }: Props): JSX.Element {
       const at = /^\d+$/.test(atUserId.trim()) ? Number(atUserId.trim()) : undefined;
       const r = await api.chatSend(forBotId, forConvKey, input, replyTo ?? undefined, at, attachments);
       if (!stillCurrent()) return;
-      if (!r.ok) { onToast(r.reason ?? '发送失败', 'err'); return; }
+      if (!r.ok) {
+        // 发送失败：把失败气泡留在界面上，并提供「重试」
+        const reason = r.reason ?? '发送失败';
+        const payload = r.failed;
+        if (payload) {
+          setFailedMsgs((prev) => [
+            ...prev,
+            {
+              id: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              botId: forBotId,
+              convKey: forConvKey,
+              text: payload.text,
+              reason,
+              payload
+            }
+          ]);
+        }
+        onToast(reason, 'err');
+        return;
+      }
       if (r.message) upsertMessage(r.message); // 不依赖跨进程事件，幂等兜底（QA P2-4）
       setInput('');
       setReplyTo(null);
@@ -313,6 +336,24 @@ export function ChatPage({ onToast }: Props): JSX.Element {
       if (stillCurrent()) onToast((err as Error).message, 'err');
     } finally {
       if (epoch === epochRef.current) setSending(false);
+    }
+  };
+
+  /** 重试一条发送失败的消息。 */
+  const retryFailed = async (f: FailedMsg): Promise<void> => {
+    if (sending) return;
+    setSending(true);
+    try {
+      const r = await api.chatSend(f.botId, f.convKey, f.payload.text,
+        f.payload.replyTo, f.payload.atUserId, f.payload.attachments);
+      if (!r.ok) { onToast(r.reason ?? '重试失败', 'err'); return; }
+      setFailedMsgs((prev) => prev.filter((x) => x.id !== f.id));
+      if (r.message) upsertMessage(r.message);
+      onToast('已重新发送', 'ok');
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -652,7 +693,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                 {messages.map((m) => {
                   const fid = forwardIdOf(m);
                   const rl = replyLabel(m);
-                  const img = imageSrcOf(m);
+                  const media = mediaByMsg[m.id];
                   return (
                     <div key={m.id} className={`chat-msg${m.self ? ' self' : ''}${m.recalled ? ' recalled' : ''}`}>
                       {!m.self ? <span className="chat-msg-avatar">{m.senderName.slice(0, 1)}</span> : null}
@@ -664,12 +705,15 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                         <div className="chat-bubble">
                           {rl ? <div className="chat-msg-reply">{rl}</div> : null}
                           {m.recalled ? <span className="chat-recalled-tag">该消息已撤回</span> : m.text}
-                          {img.url ? (
-                            <img className="chat-msg-image" src={img.url} alt="图片" loading="lazy" />
-                          ) : null}
-                          {img.local && imgCache[img.local] ? (
-                            <img className="chat-msg-image" src={imgCache[img.local]} alt="图片" loading="lazy" />
-                          ) : null}
+                          {media?.images.map((src, i) => (
+                            <img key={`img-${i}`} className="chat-msg-image" src={src} alt="图片"
+                              loading="lazy" onClick={() => setLightbox(src)} />
+                          ))}
+                          {media?.audios.map((src, i) => (
+                            <div key={`aud-${i}`} className="chat-audio">
+                              <audio controls preload="none" src={src} />
+                            </div>
+                          ))}
                           {fid ? (
                             <button className="chat-forward-link" onClick={() => void openForward(fid)}>
                               查看合并转发内容 →
@@ -691,6 +735,25 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                   );
                 })}
               </div>
+
+              {failedMsgs.filter((f) => f.convKey === convKey).map((f) => (
+                <div key={f.id} className="chat-msg self failed">
+                  <div className="chat-msg-main">
+                    <div className="chat-msg-meta">
+                      <span className="chat-msg-sender">我</span>
+                      <span className="chat-msg-time">发送失败</span>
+                    </div>
+                    <div className="chat-bubble failed">
+                      {f.text}
+                      <div className="chat-failed-reason">{f.reason}</div>
+                      <div className="chat-msg-actions">
+                        <button onClick={() => void retryFailed(f)}>重试</button>
+                        <button onClick={() => setFailedMsgs((prev) => prev.filter((x) => x.id !== f.id))}>丢弃</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
 
               <div
                 className={`chat-compose${dropActive ? ' drop-active' : ''}`}
@@ -744,6 +807,13 @@ export function ChatPage({ onToast }: Props): JSX.Element {
           ) : null}
         </Card>
       </div>
+
+      {lightbox ? (
+        <div className="chat-modal-mask" onClick={() => setLightbox(null)}>
+          <img className="chat-lightbox" src={lightbox} alt="图片"
+            onClick={(e) => e.stopPropagation()} />
+        </div>
+      ) : null}
 
       {forwardLoading || forwardNodes !== null ? (
         <div className="chat-modal-mask" onClick={closeForward}>

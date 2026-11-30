@@ -161,9 +161,10 @@ check('B11 index.ts 注册全局截图快捷键',
 check('B12 index.ts 退出注销快捷键',
   indexSrc.includes('unregisterCaptureShortcut'), 'index.ts 未注销快捷键');
 
-// B13 收到的图片要能显示
+// B13 收到的图片要能显示（P2-5 起走 chatMediaSource / chatMediaFetch，不再有 imageSrcOf）
 check('B13 ChatPage 能解析收到的图片地址',
-  chatPageSrc.includes('imageSrcOf') && chatPageSrc.includes('chat-msg-image'),
+  chatPageSrc.includes('chatMediaSource') && chatPageSrc.includes('chatMediaFetch')
+  && chatPageSrc.includes('chat-msg-image'),
   'ChatPage 未渲染收到的图片');
 check('B14 CSP 允许展示内核给的远程图片',
   /img-src[^;]*https:/.test(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8')),

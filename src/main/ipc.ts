@@ -1,4 +1,4 @@
-import { ipcMain, clipboard, dialog, shell } from 'electron';
+import { app, ipcMain, clipboard, dialog, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -14,7 +14,7 @@ import {
   addProfile, updateProfile, removeProfile, duplicateProfile, switchProfile,
   getActiveBotId, setActiveBotId
 } from './config';
-import { logError, logInfo, logStore } from './log-tail';
+import { logError, logInfo, logStore, logWarn } from './log-tail';
 import { getSnapshot, refreshNow, maskUin } from './status';
 import { performAction } from './process-manager';
 import * as webui from './webui';
@@ -79,11 +79,13 @@ import {
   chatClear, chatStoreDir, startChatEvents, stopChatEvents,
   chatAttachBytes, chatPickFiles, chatMediaDataUrl, chatSaveImageAttachment
 } from './chat';
+import {
+  fetchChatMedia, pickMediaSource, defaultKernelCacheDirs, initChatMedia
+} from './chat-media';
 
 function send(channel: string, payload: unknown): void {
   const win = getMainWindow();
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
-}
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);}
 
 function changed(bundle: ConfigBundle): ConfigBundle {
   send('config:changed', bundle);
@@ -124,10 +126,28 @@ function componentLabel(id: string): string {
   return id;
 }
 
+/**
+ * 重新计算「允许读取的媒体根目录」。
+ *
+ * Bot 档案可以在运行中被改（runtimeRoot 变了），所以白名单要现算，
+ * 不能只在启动时算一次 —— 否则新 Bot 的媒体读不到。
+ */
+function refreshMediaRoots(): void {
+  try {
+    const { listBots } = require('./bots') as typeof import('./bots');
+    const roots = listBots().flatMap((b) => [
+      b.runtimeRoot,
+      ...defaultKernelCacheDirs(b.runtimeRoot)
+    ]).filter(Boolean);
+    initChatMedia(app.getPath('userData'), roots);
+  } catch (e) {
+    logWarn(`媒体白名单刷新失败：${(e as Error).message}`);
+  }
+}
+
 export function registerIpc(): void {
   /* ------------------------------- 配置 ------------------------------- */
-  ipcMain.handle('config:get', () => getBundle());
-  ipcMain.handle('config:settings', (_e, patch: Partial<AppConfig>) => {
+  ipcMain.handle('config:get', () => getBundle());  ipcMain.handle('config:settings', (_e, patch: Partial<AppConfig>) => {
     const next = saveSettings(patch);
     logInfo('设置已保存');
     return changed(next);
@@ -690,6 +710,17 @@ export function registerIpc(): void {
   ipcMain.handle('chat:attachBytes', (_e, items: unknown) =>
     chatAttachBytes((items ?? []) as Array<{ name: string; bytes: ArrayBuffer }>));
   ipcMain.handle('chat:mediaDataUrl', (_e, p: string) => chatMediaDataUrl(String(p ?? '')));
+
+  /* ---- P2-5 聊天媒体（语音 / 图片）---- */
+  // 每次现算白名单：Bot 档案的 runtimeRoot 可能被改，不能只在启动时算一次
+  ipcMain.handle('chat:mediaFetch', (_e, input: string, kind: 'image' | 'audio') => {
+    refreshMediaRoots();
+    return fetchChatMedia(String(input ?? ''), kind === 'audio' ? 'audio' : 'image');
+  });
+  ipcMain.handle('chat:mediaSource', (_e, data: unknown) => {
+    const src = pickMediaSource((data ?? {}) as Record<string, unknown>);
+    return src ? { ok: true, source: src } : { ok: false, reason: '这段消息里没有可用的媒体地址' };
+  });
   // 截图直接进聊天草稿（与「保存到截图目录」并列的第二个出口）
   ipcMain.handle('chat:saveImageAttachment', (_e, dataUrl: string, prefix?: string) =>
     chatSaveImageAttachment(String(dataUrl ?? ''), prefix ? String(prefix) : undefined));

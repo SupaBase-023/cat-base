@@ -329,7 +329,16 @@ export async function chatSend(
   let r: { ok: boolean; data?: unknown; reason?: string };
   if (segs.length > 0) {
     r = await callData(botId, 'send_msg', params);
-    if (!r.ok) return { ok: false, reason: r.reason ?? '发送失败' };
+    if (!r.ok) {
+      // 发送失败：把「可重试的载荷」一并返回，界面可以显示失败气泡并重试（上游同款）
+      const reason = r.reason ?? '发送失败';
+      logWarn(`聊天发送失败：${convKey} → ${reason}`);
+      return {
+        ok: false,
+        reason,
+        failed: { text: body, replyTo, atUserId, attachments: list }
+      };
+    }
   } else {
     r = { ok: true, data: {} };
   }

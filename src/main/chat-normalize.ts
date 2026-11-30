@@ -99,8 +99,9 @@ function segmentOf(type: string, data: Record<string, unknown>): ChatSegment {
       return { type: 'reply', text: '[回复]', data: { id } };
     }
     case 'image': return { type: 'image', text: '[图片]', data: { file: str(data.file), url: str(data.url) } };
-    case 'record': return { type: 'record', text: '[语音]', data: { file: str(data.file) } };
-    case 'video': return { type: 'other', text: '[视频]', data: { file: str(data.file) } };
+    // 语音段必须带 url：NapCat 的 record 常常只有直链，丢了 url 就没法播放
+    case 'record': return { type: 'record', text: '[语音]', data: { file: str(data.file), url: str(data.url) } };
+    case 'video': return { type: 'other', text: '[视频]', data: { file: str(data.file), url: str(data.url) } };
     case 'face': return { type: 'face', text: '[表情]', data: { id: str(data.id) } };
     case 'forward': return { type: 'forward', text: '[合并转发]', data: { id: str(data.id) } };
     case 'json': return { type: 'json', text: '[卡片消息]', data: { data: str(data.data) } };

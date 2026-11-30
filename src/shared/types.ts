@@ -673,6 +673,12 @@ export interface ShellApi {
   /** 读取本地图片并转成 dataURL（渲染层显示内核发来的图片用）。 */
   chatMediaDataUrl(path: string): Promise<{ ok: boolean; reason?: string; dataUrl?: string }>;
 
+  /** 取媒体（语音 / 图片）并转成 dataURL。 */
+  chatMediaFetch(input: string, kind: 'image' | 'audio'): Promise<ChatMediaResult>;
+
+  /** 从内核消息段挑出可用的媒体地址。 */
+  chatMediaSource(data: Record<string, unknown>): Promise<{ ok: boolean; source?: string; reason?: string }>;
+
   /** 把一张 dataURL 图片存成聊天附件（截图后直接进草稿）。 */
   chatSaveImageAttachment(dataUrl: string, prefix?: string): Promise<{ ok: boolean; reason?: string; attachment?: ChatAttachment }>;
 
@@ -1143,6 +1149,18 @@ export interface RemoteLogsResult {
   reason?: string;
 }
 
+/* ============================ 聊天媒体（P2-5） ============================ */
+
+/** 媒体获取结果（主进程把媒体转成 dataURL 交给渲染层）。 */
+export interface ChatMediaResult {
+  ok: boolean;
+  reason?: string;
+  /** dataURL（image/* 或 audio/*），可直接给 <img src> / <audio src> */
+  dataUrl?: string;
+  kind?: 'image' | 'audio';
+  bytes?: number;
+  name?: string;
+}
 /* ============================ 应用内更新（P2-3） ============================ */
 
 /** 更新源配置。 */
@@ -1291,6 +1309,16 @@ export interface ChatSendResult {
   ok: boolean;
   reason?: string;
   message?: ChatMessage;
+  /** 发送失败时的可重试载荷（界面据此显示「重试」按钮） */
+  failed?: ChatRetryPayload;
+}
+
+/** 发送失败后可重试的载荷。 */
+export interface ChatRetryPayload {
+  text: string;
+  replyTo?: number;
+  atUserId?: number;
+  attachments: ChatAttachment[];
 }
 
 export interface ChatActionResult {
