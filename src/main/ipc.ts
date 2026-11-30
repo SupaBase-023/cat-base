@@ -2,7 +2,8 @@ import { app, ipcMain, clipboard, dialog, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  ActionName, AppConfig, ConfigBundle, Instance, Profile, RemoteInput, TaskKind, TaskStatus, WebUIInfo
+  ActionName, AppConfig, ConfigBundle, Instance, Profile, RemoteInput, RemoteWatchInstallInput,
+  TaskKind, TaskStatus, WebUIInfo
 } from '../shared/types';
 import {
   addTask, appInfo, clearTasks, getMetricsSeries, getV3Snapshot, listRemotes, listTasks,
@@ -65,6 +66,10 @@ import type {
 import { deployRemote, probeRemote } from './remote-deploy';
 import { deployDockerRemote } from './remote-docker';
 import { listTunnels, startTunnel, stopTunnel } from './remote-tunnel';
+import {
+  getWatchRecord, installWatch, listWatchRecords, remoteHome, stopWatch, uninstallWatch,
+  watchDirFor, watchLogs, watchStatus
+} from './remote-watch';
 import { sshCapability } from './remote-exec';
 import {
   clearRemoteBot, getRemoteBot, remoteControl, remoteLogs, remoteStatus, saveRemoteBot
@@ -351,6 +356,52 @@ export function registerIpc(): void {
   });
   ipcMain.handle('remote:tunnel:stop', (_e, id: string) => stopTunnel(String(id ?? '')));
   ipcMain.handle('remote:tunnel:list', () => listTunnels());
+
+  /* ---- P2-10 远端常驻监控 ---- */
+  ipcMain.handle('remote:watch:install', async (_e, input: RemoteWatchInstallInput) => {
+    const profile = listRemotes().find((r) => r.id === input.profileId);
+    if (!profile) return { ok: false, reason: '远端档案不存在' };
+    const home = await remoteHome(profile, input.secret);
+    const dir = input.dir?.trim() || watchDirFor(profile, home);
+    const r = await installWatch(profile, input.secret, {
+      dir,
+      check: input.check,
+      match: input.match,
+      container: input.container,
+      port: input.port,
+      interval: input.interval,
+      debounce: input.debounce,
+      notifyRecovered: input.notifyRecovered,
+      webhook: input.webhook,
+      secret: input.secretKey
+    });
+    return r;
+  });
+  ipcMain.handle('remote:watch:status', async (_e, profileId: string) => {
+    const rec = getWatchRecord(profileId);
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!rec || !profile) return { ok: false, reason: '没有安装监控组件' };
+    return watchStatus(profile, undefined, rec.dir);
+  });
+  ipcMain.handle('remote:watch:logs', async (_e, profileId: string, lines?: number) => {
+    const rec = getWatchRecord(profileId);
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!rec || !profile) return { ok: false, text: '', reason: '没有安装监控组件' };
+    return watchLogs(profile, undefined, rec.dir, lines ?? 200);
+  });
+  ipcMain.handle('remote:watch:stop', async (_e, profileId: string) => {
+    const rec = getWatchRecord(profileId);
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!rec || !profile) return { ok: false, reason: '没有安装监控组件' };
+    return stopWatch(profile, undefined, rec.dir);
+  });
+  ipcMain.handle('remote:watch:uninstall', async (_e, profileId: string) => {
+    const rec = getWatchRecord(profileId);
+    const profile = listRemotes().find((r) => r.id === profileId);
+    if (!rec || !profile) return { ok: false, reason: '没有安装监控组件' };
+    return uninstallWatch(profile, undefined, rec.dir);
+  });
+  ipcMain.handle('remote:watch:records', () => listWatchRecords());
 
   ipcMain.handle('v3:info', () => appInfo());
 

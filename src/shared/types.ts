@@ -651,6 +651,20 @@ export interface ShellApi {
   /** 当前所有转发。 */
   remoteTunnelList(): Promise<RemoteTunnelInfo[]>;
 
+  /* ---- P2-10 远端常驻监控（watch） ---- */
+  /** 安装远端监控组件（上传脚本 + 配置 + 启动）。 */
+  remoteWatchInstall(input: RemoteWatchInstallInput): Promise<{ ok: boolean; reason?: string; dir?: string }>;
+  /** 查询监控状态（进程是否在跑 / 上次判定 / 上次通知时间）。 */
+  remoteWatchStatus(profileId: string): Promise<{ ok: boolean; reason?: string; state?: 'UP' | 'DOWN' | 'UNKNOWN'; running?: boolean; lastNotify?: number }>;
+  /** 读取监控日志。 */
+  remoteWatchLogs(profileId: string, lines?: number): Promise<{ ok: boolean; text: string; reason?: string }>;
+  /** 停止监控（保留文件）。 */
+  remoteWatchStop(profileId: string): Promise<{ ok: boolean; reason?: string }>;
+  /** 卸载监控（停止 + 删远端文件 + 删本机记录）。 */
+  remoteWatchUninstall(profileId: string): Promise<{ ok: boolean; reason?: string }>;
+  /** 已安装的监控记录。 */
+  remoteWatchRecords(): Promise<RemoteWatchRecord[]>;
+
   /* ---------------- 内嵌终端（P0） ---------------- */
   terminalList(): Promise<TerminalSession[]>;
   terminalCreate(kind: TerminalCwdKind, botId?: string): Promise<TerminalSession | { error: string }>;
@@ -1171,6 +1185,46 @@ export interface RemoteTunnelInfo {
   /** 远端目标端口 */
   remotePort: number;
   startedAt: number;
+}
+
+/* ---------------------------- 远端常驻监控（P2-10） ---------------------------- */
+
+/** 探测方式：进程 / 容器 / 端口。 */
+export type RemoteWatchCheck = 'process' | 'container' | 'port';
+
+/** 已安装的远端监控记录。 */
+export interface RemoteWatchRecord {
+  profileId: string;
+  dir: string;
+  check: RemoteWatchCheck;
+  /** 探测目标（容器名 / 匹配串 / 端口） */
+  target: string;
+  installedAt: number;
+}
+
+/** 安装远端监控的输入。 */
+export interface RemoteWatchInstallInput {
+  profileId: string;
+  secret?: RemoteSecret;
+  /** 远端目录，留空用默认 */
+  dir?: string;
+  check: RemoteWatchCheck;
+  /** process 模式：pgrep 匹配串 */
+  match?: string;
+  /** container 模式：容器名 */
+  container?: string;
+  /** port 模式：OneBot 端口 */
+  port?: number;
+  /** 探测间隔（秒） */
+  interval?: number;
+  /** 两次掉线通知的最小间隔（秒） */
+  debounce?: number;
+  /** 掉线后是否发恢复通知 */
+  notifyRecovered?: boolean;
+  /** Webhook 地址（空 = 只记录不投递） */
+  webhook?: string;
+  /** Webhook Bearer 密钥 */
+  secretKey?: string;
 }
 
 /* ---------------------------- 远端运行时控制 ---------------------------- */

@@ -18,6 +18,7 @@ import { startV3, stopV3, onV3Update } from './v3';
 import { initBots, stopAllBots, startBot, stopBot, listBots } from './bots';
 import { initComponents } from './component-manager';
 import { initRemoteBots } from './remote-bot';
+import { initRemoteWatch } from './remote-watch';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal, setAntiRecall } from './chat';
@@ -63,6 +64,7 @@ function bootstrap(): void {
   initBots(app.getPath('userData'));
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
+  initRemoteWatch(app.getPath('userData'));
   initChat(app.getPath('userData'));
   initGroupFiles(app.getPath('userData'));
   initAppFrameworkInstances(app.getPath('userData'));
@@ -189,6 +191,21 @@ function bootstrap(): void {
   startV3(app.getPath('userData'));
   onV3Update((s) => notifyRenderer('v3:update', s));
   reconcileAutoStart();
+
+  // P2-10 桌面端心跳：远端 watch 据此判断「桌面端在场」→ 只探测不投递，避免双边重复告警。
+  // 只有密钥认证的档案能无人值守地写心跳（密码不落盘，没法后台重连）。
+  {
+    const timer = setInterval(() => {
+      const { listRemotes } = require('./v3') as typeof import('./v3');
+      const { listWatchRecords, touchWatchPresent } = require('./remote-watch') as typeof import('./remote-watch');
+      for (const rec of listWatchRecords()) {
+        const profile = listRemotes().find((r) => r.id === rec.profileId);
+        if (!profile || profile.authMethod !== 'key') continue;
+        void touchWatchPresent(profile, undefined, rec.dir).catch(() => undefined);
+      }
+    }, 60_000);
+    timer.unref?.();
+  }
   // P2-7 后台接收：开启时启动即订阅内核事件流（关掉窗口也能收消息）
   setTrayUnread(chatUnreadTotal());
   if (getBundle().settings.chatBackgroundReceive) {

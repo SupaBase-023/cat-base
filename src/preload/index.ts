@@ -169,6 +169,12 @@ const api: ShellApi = {
   remoteTunnelStart: (profileId, remotePort, secret) => invoke('remote:tunnel:start', profileId, remotePort, secret),
   remoteTunnelStop: (id) => invoke('remote:tunnel:stop', id),
   remoteTunnelList: () => invoke('remote:tunnel:list'),
+  remoteWatchInstall: (input) => invoke('remote:watch:install', input),
+  remoteWatchStatus: (profileId) => invoke('remote:watch:status', profileId),
+  remoteWatchLogs: (profileId, lines) => invoke('remote:watch:logs', profileId, lines),
+  remoteWatchStop: (profileId) => invoke('remote:watch:stop', profileId),
+  remoteWatchUninstall: (profileId) => invoke('remote:watch:uninstall', profileId),
+  remoteWatchRecords: () => invoke('remote:watch:records'),
 
   terminalList: () => invoke('terminal:list'),
   terminalCreate: (kind, botId) => invoke('terminal:create', kind, botId),

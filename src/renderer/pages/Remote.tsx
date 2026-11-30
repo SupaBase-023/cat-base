@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   RemoteBotRecord, RemoteDeployResult, RemoteHostInfo, RemoteProfile,
-  RemoteProgress, RemoteRuntimeStatus, RemoteSecret, RemoteTunnelInfo
+  RemoteProgress, RemoteRuntimeStatus, RemoteSecret, RemoteTunnelInfo, RemoteWatchRecord
 } from '../../shared/types';
 import { Card, Chip, Empty, Icon, Modal, PageHead } from '../ui';
 
@@ -167,6 +167,112 @@ function TunnelModal({ req, onClose, onToast }: {
               onChange={(e) => setSecret({ password: e.target.value })} disabled={busy} />
           </div>
         ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * 远端常驻监控安装弹窗（简化版 ncd-watch）。
+ *
+ * 装上去之后：桌面端关掉，服务器上仍然在探活，掉了就发 webhook。
+ */
+function WatchModal({ req, onClose, onToast }: {
+  req: { profile: RemoteProfile };
+  onClose: () => void;
+  onToast: Props['onToast'];
+}): JSX.Element {
+  const api = window.shellApi;
+  const [check, setCheck] = useState<'process' | 'container' | 'port'>('port');
+  const [target, setTarget] = useState('3000');
+  const [webhook, setWebhook] = useState('');
+  const [secretKey, setSecretKey] = useState('');
+  const [interval, setIntervalSec] = useState('15');
+  const [busy, setBusy] = useState(false);
+  const [secret, setSecret] = useState<RemoteSecret | null>(null);
+
+  const install = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const r = await api.remoteWatchInstall({
+        profileId: req.profile.id,
+        secret: secret ?? undefined,
+        check,
+        ...(check === 'process' ? { match: target } : {}),
+        ...(check === 'container' ? { container: target } : {}),
+        ...(check === 'port' ? { port: Number(target) || 3000 } : {}),
+        interval: Number(interval) || 15,
+        webhook: webhook.trim() || undefined,
+        secretKey: secretKey.trim() || undefined
+      });
+      if (!r.ok) { onToast(r.reason ?? '安装失败', 'err'); return; }
+      onToast(`远端监控已安装：${r.dir}`, 'ok');
+      onClose();
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hint = check === 'port' ? '填远端 OneBot 端口（一般是 3000）'
+    : check === 'container' ? '填容器名（docker compose 起的容器）'
+      : '填进程匹配串（pgrep -f 的模式，例如 napcat.mjs）';
+
+  return (
+    <Modal
+      title={`远端常驻监控 · ${req.profile.name}`}
+      onClose={() => { if (!busy) onClose(); }}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>取消</button>
+          <button className="btn btn-primary" onClick={() => void install()} disabled={busy}>
+            {busy ? '安装中…' : '安装并启动'}
+          </button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="field">
+          <span className="field-label">探测方式</span>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            {([['port', '端口探活'], ['process', '进程探活'], ['container', '容器探活']] as const).map(([k, label]) => (
+              <label key={k} className="row tiny" style={{ gap: 6 }}>
+                <input type="radio" checked={check === k} onChange={() => { setCheck(k); setTarget(k === 'port' ? '3000' : ''); }} disabled={busy} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <span className="field-label">探测目标</span>
+          <input className="input mono" value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy} placeholder={hint} />
+          <span className="field-hint">{hint}</span>
+        </div>
+        <div className="field">
+          <span className="field-label">探测间隔（秒）</span>
+          <input className="input mono" value={interval} onChange={(e) => setIntervalSec(e.target.value)} disabled={busy} style={{ width: 90 }} />
+        </div>
+        <div className="field">
+          <span className="field-label">Webhook（留空则只记录日志，不投递）</span>
+          <input className="input mono" value={webhook} onChange={(e) => setWebhook(e.target.value)} disabled={busy}
+            placeholder="https://example.com/hook" />
+        </div>
+        <div className="field">
+          <span className="field-label">Webhook 密钥（可选，写成 Bearer 头）</span>
+          <input className="input" type="password" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} disabled={busy} />
+        </div>
+        {req.profile.authMethod === 'password' ? (
+          <div className="field">
+            <span className="field-label">SSH 密码（不落盘）</span>
+            <input className="input" type="password" value={secret?.password ?? ''}
+              onChange={(e) => setSecret({ password: e.target.value })} disabled={busy} />
+          </div>
+        ) : null}
+        <div className="tiny faint">
+          装上后：桌面端关掉，服务器仍在探活；掉线时 POST 一条 JSON 到你的 webhook。
+          桌面端开着时（密钥认证的机器会写心跳）只在桌面端不在场时投递，避免重复告警。
+        </div>
       </div>
     </Modal>
   );
@@ -394,6 +500,10 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
   /** P2-9：端口转发 */
   const [tunnelTarget, setTunnelTarget] = useState<RemoteProfile | null>(null);
   const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
+  /** P2-10：远端常驻监控 */
+  const [watchTarget, setWatchTarget] = useState<RemoteProfile | null>(null);
+  const [watchRecords, setWatchRecords] = useState<RemoteWatchRecord[]>([]);
+  const [watchStatus, setWatchStatus] = useState<Record<string, { ok: boolean; reason?: string; state?: string; running?: boolean }>>({});
   /** 远端能力自检（A4）：本机能不能用远端功能、为什么不能用，开页就说清楚 */
   const [cap, setCap] = useState<{ ok: boolean; detail: string; reason?: string } | null>(null);
   /** 本次运行期间记住密码：只在内存里，关掉应用就没了 */
@@ -404,6 +514,17 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
       setCap({ ok: false, detail: '', reason: `能力自检失败：${e.message}` });
     });
     void api.remoteTunnelList().then(setTunnels).catch(() => undefined);
+    void api.remoteWatchRecords().then(setWatchRecords).catch(() => undefined);
+  }, [api]);
+
+  /** 查询远端监控状态。 */
+  const refreshWatchStatus = useCallback(async (profileId: string): Promise<void> => {
+    try {
+      const r = await api.remoteWatchStatus(profileId);
+      setWatchStatus((prev) => ({ ...prev, [profileId]: r }));
+    } catch (e) {
+      setWatchStatus((prev) => ({ ...prev, [profileId]: { ok: false, reason: (e as Error).message } }));
+    }
   }, [api]);
 
   /** 关闭一条端口转发。 */
@@ -669,6 +790,9 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
                     <button className="btn btn-sm" onClick={() => setTunnelTarget(r)} title="把远端端口通过 SSH 隧道映射到本机">
                       <Icon name="link" size={13} /> 端口转发
                     </button>
+                    <button className="btn btn-sm" onClick={() => setWatchTarget(r)} title="安装常驻监控：桌面端关掉后远端仍探活并告警">
+                      <Icon name="alert" size={13} /> 常驻监控
+                    </button>
                     <button className="btn btn-sm btn-ghost" onClick={() => setForm({
                       id: r.id, name: r.name, host: r.host, port: String(r.port),
                       username: r.username, authMethod: r.authMethod,
@@ -680,6 +804,39 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
                     }}>删除</button>
                   </div>
                 </div>
+
+                {watchRecords.some((w) => w.profileId === r.id) ? (
+                  <div className="remote-panel">
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <Chip kind={watchStatus[r.id]?.state === 'UP' ? 'ok' : watchStatus[r.id]?.state === 'DOWN' ? 'danger' : 'plain'}>
+                        {watchStatus[r.id]?.state === 'UP' ? '监控中 · 运行正常'
+                          : watchStatus[r.id]?.state === 'DOWN' ? '监控中 · 目标已掉线'
+                            : watchStatus[r.id]?.running ? '监控中' : '监控已安装'}
+                      </Chip>
+                      <span className="tiny mono faint">
+                        {watchRecords.find((w) => w.profileId === r.id)?.dir}
+                      </span>
+                    </div>
+                    <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                      <button className="btn btn-sm" onClick={() => void refreshWatchStatus(r.id)}>刷新状态</button>
+                      <button className="btn btn-sm" onClick={() => void api.remoteWatchLogs(r.id, 200).then((res) => {
+                        onToast(res.ok ? '日志已取回（见下方提示）' : (res.reason ?? '没有日志'), res.ok ? 'ok' : 'err');
+                        if (res.ok) setLogs({ profile: r, dir: 'watch', text: res.text, loading: false });
+                      })}>看日志</button>
+                      <button className="btn btn-sm" onClick={() => void api.remoteWatchStop(r.id).then((res) => {
+                        onToast(res.ok ? '已停止监控' : (res.reason ?? '停止失败'), res.ok ? 'ok' : 'err');
+                        void refreshWatchStatus(r.id);
+                      })}>停止</button>
+                      <button className="btn btn-sm btn-ghost" onClick={() => {
+                        if (!window.confirm('卸载远端监控？（会删掉远端的脚本与配置）')) return;
+                        void api.remoteWatchUninstall(r.id).then((res) => {
+                          onToast(res.ok ? '已卸载' : (res.reason ?? '卸载失败'), res.ok ? 'ok' : 'err');
+                          void api.remoteWatchRecords().then(setWatchRecords);
+                        });
+                      }}>卸载</button>
+                    </div>
+                  </div>
+                ) : null}
 
                 {records[r.id] ? (
                   <div className="remote-panel">
@@ -835,6 +992,18 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
           onClose={() => {
             setTunnelTarget(null);
             void api.remoteTunnelList().then(setTunnels).catch(() => undefined);
+          }}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {watchTarget ? (
+        <WatchModal
+          req={{ profile: watchTarget }}
+          onClose={() => {
+            setWatchTarget(null);
+            void api.remoteWatchRecords().then(setWatchRecords).catch(() => undefined);
+            void refreshWatchStatus(watchTarget.id);
           }}
           onToast={onToast}
         />
