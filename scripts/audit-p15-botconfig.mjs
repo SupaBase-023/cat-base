@@ -59,9 +59,9 @@ console.log('\n[A] 渲染层导航契约（侧栏收敛 / 工具页移出侧栏 
 
   check('Route 含 bot-config（整页 Bot 配置是独立路由）',
     /export type Route =[^;]*'bot-config'/.test(appSrc));
-  check('侧栏 NAV 恰 4 项（概览/机器人/组件/远端）',
-    (nav.match(/key: '/g) ?? []).length === 4, `实际 ${(nav.match(/key: '/g) ?? []).length}`);
-  for (const k of ["'overview'", "'bots'", "'components'", "'remote'"]) {
+  check('侧栏 NAV 恰 5 项（概览/机器人/组件/截图/远端）',
+    (nav.match(/key: '/g) ?? []).length === 5, `实际 ${(nav.match(/key: '/g) ?? []).length}`);
+  for (const k of ["'overview'", "'bots'", "'components'", "'capture'", "'remote'"]) {
     check(`侧栏 NAV 含 ${k}`, nav.includes(`key: ${k}`));
   }
   check('侧栏不再有 terminal/debug/chat（已移出）',

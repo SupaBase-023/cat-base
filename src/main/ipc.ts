@@ -45,6 +45,11 @@ import {
 } from './app-framework-instances';
 import type { AppFrameworkId } from '../shared/types';
 import {
+  captureSourceImage, closeCaptureOverlays, copyScreenshotFile, listCaptureSources,
+  listSavedScreenshots, openCaptureOverlay, openCaptureToolbar, revealScreenshot,
+  routeCaptureCommand, saveScreenshotData
+} from './screenshot';
+import {
   componentCheck, componentRoots, componentSources, componentStatuses, installComponent,
   localPackageFor, localPackages, openBackupDir, rememberSource, rememberedSource,
   restoreComponent, setUpdateSettings, uninstallComponent, updateSettings
@@ -436,6 +441,34 @@ export function registerIpc(): void {
     appFrameworkInstanceLog(String(id ?? ''), Number(lines) > 0 ? Number(lines) : 200));
   ipcMain.handle('appframeworks:connect', (_e, botId: string, instanceId: string) =>
     connectBotToFramework(String(botId ?? ''), String(instanceId ?? '')));
+
+  /* ---- P2-2 原生截图 ---- */
+  ipcMain.handle('screenshot:sources', () => listCaptureSources());
+  ipcMain.handle('screenshot:capture', (_e, sourceId: string) => captureSourceImage(String(sourceId ?? '')));
+  ipcMain.handle('screenshot:save', async (_e, dataUrl: string, prefix?: string) => {
+    try {
+      const saved = await saveScreenshotData(String(dataUrl ?? ''), prefix ? String(prefix) : undefined);
+      // 通知主窗口（截图在覆盖层窗口里保存的，主窗口并不知道）
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) win.webContents.send('screenshot:saved', saved);
+      return saved;
+    } catch (err) {
+      logError(`截图保存失败：${(err as Error).message}`);
+      throw err;
+    }
+  });
+  ipcMain.handle('screenshot:list', () => listSavedScreenshots());
+  ipcMain.handle('screenshot:reveal', (_e, file: string) => revealScreenshot(String(file ?? '')));
+  ipcMain.handle('screenshot:copy', (_e, file: string) => copyScreenshotFile(String(file ?? '')));
+  ipcMain.handle('screenshot:openOverlay', (_e, sourceId: string, mode: 'region' | 'long') =>
+    openCaptureOverlay(String(sourceId ?? ''), mode === 'long' ? 'long' : 'region'));
+  ipcMain.handle('screenshot:openToolbar', () => openCaptureToolbar());
+  ipcMain.handle('screenshot:sendCommand', (_e, cmd: string, payload?: unknown) =>
+    routeCaptureCommand(String(cmd ?? ''), payload));
+  ipcMain.handle('screenshot:closeOverlay', () => {
+    closeCaptureOverlays();
+    return true;
+  });
   ipcMain.handle('components:qqOfficial', async () => {
     try {
       const info = await fetchQqOfficialInfo();

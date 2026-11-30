@@ -12,14 +12,16 @@ import { WebUIPage } from './pages/WebUI';
 import { TerminalPage } from './pages/TerminalPage';
 import { DebugConsolePage } from './pages/DebugConsolePage';
 import { ChatPage } from './pages/ChatPage';
+import { CapturePage } from './pages/CapturePage';
 import { TotpDialog } from './components/TotpDialog';
 
-export type Route = 'overview' | 'bots' | 'bot-config' | 'components' | 'remote' | 'tasks' | 'settings' | 'webui' | 'terminal' | 'debug' | 'chat';
+export type Route = 'overview' | 'bots' | 'bot-config' | 'components' | 'capture' | 'remote' | 'tasks' | 'settings' | 'webui' | 'terminal' | 'debug' | 'chat';
 
-const NAV: Array<{ key: Route; label: string; icon: 'grid' | 'bot' | 'box' | 'server' }> = [
+const NAV: Array<{ key: Route; label: string; icon: 'grid' | 'bot' | 'box' | 'server' | 'camera' }> = [
   { key: 'overview', label: '概览', icon: 'grid' },
   { key: 'bots', label: '机器人', icon: 'bot' },
   { key: 'components', label: '组件', icon: 'box' },
+  { key: 'capture', label: '截图', icon: 'camera' },
   { key: 'remote', label: '远端', icon: 'server' }
 ];
 
@@ -36,7 +38,7 @@ const NAV_BOTTOM: Array<{ key: Route; label: string; icon: 'list' | 'gear' }> = 
 ];
 
 /** Ctrl+Tab 轮转顺序：chat / terminal / debug 已移出轮转（仍由 Ctrl+3/6/7 直达）。 */
-const CYCLE: Route[] = ['overview', 'bots' /* 'chat' / 'terminal' / 'debug' 不参与轮转 */, 'components', 'remote', 'tasks', 'settings'];
+const CYCLE: Route[] = ['overview', 'bots' /* 'chat' / 'terminal' / 'debug' 不参与轮转 */, 'components', 'capture', 'remote', 'tasks', 'settings'];
 
 /** Ctrl+1..7 的 DOM 门闸：快捷键槽位数与侧栏项数解耦（终端/调试台已不在侧栏）。 */
 const SHORTCUT_SLOTS = 7;
@@ -282,6 +284,7 @@ export function App(): JSX.Element {
         {route === 'chat' ? <ChatPage onToast={pushToast} /> : null}
         {route === 'terminal' ? <TerminalPage onToast={pushToast} /> : null}
         {route === 'debug' ? <DebugConsolePage onToast={pushToast} /> : null}
+        {route === 'capture' ? <CapturePage onToast={pushToast} /> : null}
         {route === 'tasks' ? <TasksPage tasks={v3?.tasks ?? []} onToast={pushToast} /> : null}
         {route === 'settings' ? (
           <SettingsPage

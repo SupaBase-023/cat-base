@@ -22,6 +22,7 @@ import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, stopChatEvents } from './chat';
 import { initAppFrameworkInstances } from './app-framework-instances';
+import { initScreenshots, closeCaptureOverlays } from './screenshot';
 import { stopEventStreamPublic } from './debug-console';
 
 function notifyRenderer(channel: string, payload: unknown): void {
@@ -56,7 +57,8 @@ function bootstrap(): void {
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
   initChat(app.getPath('userData'));
-initAppFrameworkInstances(app.getPath('userData'));
+  initAppFrameworkInstances(app.getPath('userData'));
+  initScreenshots(app.getPath('userData'));
   registerIpc();
   setConfigChangeListener((bundle) => notifyRenderer('config:changed', bundle));
 
@@ -172,6 +174,7 @@ initAppFrameworkInstances(app.getPath('userData'));
     shutdownTerminals();
     stopChatEvents();
     stopEventStreamPublic(); // P0 调试台的 SSE 订阅也主动收掉
+    closeCaptureOverlays(); // P2-2 截图覆盖层窗口
     shutdownWebUI();
     destroyTray();
     destroyMainWindow();

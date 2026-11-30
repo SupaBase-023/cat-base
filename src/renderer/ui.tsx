@@ -8,7 +8,7 @@ export type IconName =
   | 'plus' | 'refresh' | 'play' | 'stop' | 'left' | 'right'
   | 'close' | 'star' | 'cpu' | 'memory' | 'folder' | 'trash'
   | 'edit' | 'check' | 'alert' | 'cloud' | 'terminal' | 'link' | 'info' | 'debug'
-  | 'chat' | 'send';
+  | 'chat' | 'send' | 'camera';
 
 const PATHS: Record<IconName, string> = {
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -38,7 +38,8 @@ const PATHS: Record<IconName, string> = {
   link: 'M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1',
   debug: 'M8 4 4 9l4 5M16 4l4 5-4 5M13 3l-2 18',
   chat: 'M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3zM8 9h8M8 13h5',
-  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z'
+  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  camera: 'M4 8h3l2-2h6l2 2h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z'
 };
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }): JSX.Element {

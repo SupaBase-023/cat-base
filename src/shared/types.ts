@@ -358,6 +358,30 @@ export interface AppFrameworkInstanceOpResult {
   instance?: AppFrameworkInstanceRecord;
 }
 
+export type CaptureSourceKind = 'screen' | 'window';
+
+export interface CaptureSourceInfo {
+  id: string;
+  name: string;
+  kind: CaptureSourceKind;
+  /** 列表用的缩略图（dataURL） */
+  thumb: string;
+}
+
+export interface CapturedImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface SavedScreenshot {
+  file: string;
+  name: string;
+  bytes: number;
+  /** epoch ms */
+  time: number;
+}
+
 export interface AppFrameworkConnectResult {
   ok: boolean;
   /** 内核侧做了什么 */
@@ -565,6 +589,28 @@ export interface ShellApi {
   appFrameworkInstanceLog(id: string, lines?: number): Promise<{ file: string; text: string }>;
   /** 一键对接：把某只 Bot 的 OneBot 连接写进框架配置（内核侧接入点同步写好） */
   appFrameworkConnect(botId: string, instanceId: string): Promise<AppFrameworkConnectResult>;
+  /* ---- P2-2 原生截图 ---- */
+  /** 列出可截的源（屏幕 / 窗口） */
+  screenshotSources(): Promise<CaptureSourceInfo[]>;
+  /** 抓取某个源的原始像素 */
+  screenshotCapture(sourceId: string): Promise<CapturedImage>;
+  /** 把 dataURL 存成 PNG（返回落盘信息） */
+  screenshotSave(dataUrl: string, prefix?: string): Promise<SavedScreenshot>;
+  /** 已保存的截图列表（新的在前） */
+  screenshotList(): Promise<SavedScreenshot[]>;
+  screenshotReveal(file: string): Promise<void>;
+  screenshotCopy(file: string): Promise<void>;
+  /** 打开选区覆盖层（mode: region 普通区域截图 / long 长截图拼接） */
+  screenshotOpenOverlay(sourceId: string, mode: 'region' | 'long'): Promise<{ ok: boolean; reason?: string }>;
+  /** 打开长截图工具条 */
+  screenshotOpenToolbar(): Promise<{ ok: boolean; reason?: string }>;
+  /** 给覆盖层发指令（工具条 → 覆盖层） */
+  screenshotSendCommand(cmd: string, payload?: unknown): Promise<boolean>;
+  screenshotCloseOverlay(): Promise<void>;
+  /** 覆盖层完成 → 主窗口收到通知 */
+  onScreenshotSaved(cb: (s: SavedScreenshot) => void): () => void;
+  /** 覆盖层发给工具条的状态 */
+  onCaptureCommand(cb: (p: { cmd: string; payload?: unknown }) => void): () => void;
   /** 官方 QQ 的最新版本与直链（官方 CDN 对脚本下载 403，只用于展示与浏览器打开） */
   componentQqOfficial(): Promise<{ version?: string; updateDate?: string; x64Url?: string; error?: string }>;
   /** 可选的运行根目录来源（已配置的 Bot 运行时） */
