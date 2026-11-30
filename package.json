@@ -1,6 +1,6 @@
 {
   "name": "napcat-base",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "NapCat Base - 通用 NapCat 桌面控制底座（Electron + React + TypeScript）",
   "author": "NapCat Base Contributors",
   "license": "GPL-3.0",
