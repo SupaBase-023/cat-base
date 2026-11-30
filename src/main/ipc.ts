@@ -292,7 +292,9 @@ export function registerIpc(): void {
         profileId: input.id,
         dir: result.remoteDir,
         startCommand: input.startCommand?.trim() || 'node napcat.mjs',
-        deployedAt: Date.now()
+        deployedAt: Date.now(),
+        // P2-9：记录部署方式，启停/日志据此走 compose 还是 start.sh
+        mode: input.mode === 'docker' ? 'docker' : 'native'
       });
     }
     setTaskStatus(task.id, result.ok ? 'done' : 'failed', result.ok ? (result.remoteDir ?? '完成') : result.reason);

@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RemoteProfile, RemoteRuntimeStatus, RemoteSecret } from '../shared/types';
+import type { RemoteProfile, RemoteRunState, RemoteRuntimeStatus, RemoteSecret } from '../shared/types';
 import { closeRemote, connectRemote, execRemote, shellQuote } from './remote-exec';
 import { logError, logInfo } from './log-tail';
 
@@ -21,6 +21,8 @@ export interface RemoteBotRecord {
   startCommand: string;
   deployedAt: number;
   lastActionAt?: number;
+  /** 部署方式：原生（start.sh + pidfile）或 Docker（compose）。 */
+  mode?: 'native' | 'docker';
 }
 
 let baseDir = '';
@@ -78,6 +80,10 @@ export async function remoteStatus(
   try {
     const conn = await connectRemote(profile, secret);
     client = conn.client;
+    // P2-9：Docker 部署走 compose 契约（没有 pidfile / start.sh）
+    if (deployModeOf(profile.id) === 'docker') {
+      return await dockerStatusWith(client, dir);
+    }
     const cmd = [
       `cd ${shellQuote(dir)} 2>/dev/null || { echo NO_DIR; exit 0; }`,
       'PID=$(cat napcat-base.pid 2>/dev/null)',
@@ -122,6 +128,14 @@ export async function remoteControl(
     const conn = await connectRemote(profile, secret);
     client = conn.client;
 
+    // P2-9：Docker 部署走 compose 契约
+    if (deployModeOf(profile.id) === 'docker') {
+      const r = await dockerControl(client, dir, action);
+      if (!r.ok) return r;
+      logInfo(`已${action === 'stop' ? '停止' : action === 'restart' ? '重启' : '启动'}远端容器 ${profile.host}:${dir}`);
+      return { ok: true, status: await dockerStatusWith(client, dir) };
+    }
+
     if (action === 'restart') {
       const stopped = await runStop(client, dir);
       if (!stopped.ok) {
@@ -145,8 +159,83 @@ export async function remoteControl(
   }
 }
 
-async function statusWith(client: Parameters<typeof execRemote>[0], dir: string): Promise<RemoteRuntimeStatus> {
-  const cmd = [
+/* --------------------------------- Docker 模式 --------------------------------- */
+
+/**
+ * Docker 模式的启停 / 状态 / 日志。
+ *
+ * 与原生模式完全不同的契约：没有 start.sh、没有 pidfile，
+ * 一切走 `docker compose`（子命令在目标目录里执行）。
+ */
+
+/** 这个远端档案部署的是 Docker 还是原生（读本机记录）。 */
+export function deployModeOf(profileId: string): 'native' | 'docker' {
+  return records[profileId]?.mode === 'docker' ? 'docker' : 'native';
+}
+
+/** Docker 状态：容器在跑还是在停。 */
+async function dockerStatusWith(
+  client: Parameters<typeof execRemote>[0], dir: string
+): Promise<RemoteRuntimeStatus> {
+  const r = await execRemote(
+    client,
+    `cd ${shellQuote(dir)} 2>/dev/null || { echo NO_DIR; exit 0; }; docker compose ps --format "{{.Name}} {{.State}}" 2>/dev/null; echo "LASTLOG=$(docker compose logs --tail 1 2>/dev/null | tail -n 1 | cut -c1-160)"`,
+    40_000
+  );
+  if (r.stdout.includes('NO_DIR')) {
+    return { ok: false, state: 'missing', dir, message: '远端目录不存在' };
+  }
+  const line = r.stdout.split(/\r?\n/).find((l) => l.trim() && !l.startsWith('LASTLOG=')) ?? '';
+  let state: RemoteRunState = 'unknown';
+  let message = '没有容器（可能还没 docker compose up 过）';
+  if (/\b(up|running)\b/i.test(line)) {
+    state = 'running';
+    message = `容器运行中（${line.trim()}）`;
+  } else if (line.trim()) {
+    state = 'stopped';
+    message = `容器未运行（${line.trim()}）`;
+  }
+  return {
+    ok: true,
+    state,
+    dir,
+    message,
+    lastLog: r.stdout.match(/^LASTLOG=(.*)$/m)?.[1] ?? ''
+  };
+}
+
+/** Docker 启停。 */
+async function dockerControl(
+  client: Parameters<typeof execRemote>[0], dir: string, action: 'start' | 'stop' | 'restart'
+): Promise<{ ok: boolean; reason?: string }> {
+  const sub = action === 'start' ? 'up -d' : action === 'stop' ? 'stop' : 'restart';
+  const r = await execRemote(
+    client,
+    `cd ${shellQuote(dir)} 2>/dev/null || { echo NO_DIR; exit 0; }; docker compose ${sub} 2>&1 | tail -n 30; echo "EXIT=$?"`,
+    action === 'start' ? 600_000 : 120_000
+  );
+  if (r.stdout.includes('NO_DIR')) return { ok: false, reason: '远端目录不存在' };
+  if (!/EXIT=0/.test(r.stdout)) {
+    const out = (r.stderr || r.stdout).replace(/\s+/g, ' ').slice(0, 240);
+    return { ok: false, reason: `docker compose ${sub} 失败：${out}` };
+  }
+  return { ok: true };
+}
+
+/** Docker 日志。 */
+async function dockerLogs(
+  client: Parameters<typeof execRemote>[0], dir: string, lines: number
+): Promise<{ ok: boolean; text: string; reason?: string }> {
+  const r = await execRemote(
+    client,
+    `cd ${shellQuote(dir)} 2>/dev/null || { echo NO_DIR; exit 0; }; docker compose logs --tail ${lines} 2>&1`,
+    60_000
+  );
+  if (r.stdout.includes('NO_DIR')) return { ok: false, text: '', reason: '远端目录不存在' };
+  return { ok: true, text: r.stdout };
+}
+
+async function statusWith(client: Parameters<typeof execRemote>[0], dir: string): Promise<RemoteRuntimeStatus> {  const cmd = [
     `cd ${shellQuote(dir)} 2>/dev/null || { echo NO_DIR; exit 0; }`,
     'PID=$(cat napcat-base.pid 2>/dev/null)',
     'if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then echo RUNNING; echo "PID=$PID"; echo "UPTIME=$(ps -o etime= -p "$PID" 2>/dev/null | tr -d " ")"; else echo STOPPED; fi',
@@ -212,6 +301,10 @@ export async function remoteLogs(
     const conn = await connectRemote(profile, secret);
     client = conn.client;
     const n = Math.max(20, Math.min(2000, Math.round(lines)));
+    // P2-9：Docker 部署的日志在 compose 里
+    if (deployModeOf(profile.id) === 'docker') {
+      return await dockerLogs(client, dir, n);
+    }
     const r = await execRemote(
       client,
       `test -f ${shellQuote(`${dir}/napcat-base.log`)} || { echo NO_LOG; exit 0; }; tail -n ${n} ${shellQuote(`${dir}/napcat-base.log`)}`,

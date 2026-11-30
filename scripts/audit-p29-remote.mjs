@@ -86,6 +86,7 @@ console.log('\n[C] 契约一致性');
   const deploySrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'remote-deploy.ts'), 'utf8');
   const dockerSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'remote-docker.ts'), 'utf8');
   const tunnelSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'remote-tunnel.ts'), 'utf8');
+  const botSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'remote-bot.ts'), 'utf8');
 
   check('C1 ShellApi 有 remoteTunnelStart', typesSrc.includes('remoteTunnelStart('), 'types 缺');
   check('C2 ShellApi 有 remoteTunnelStop', typesSrc.includes('remoteTunnelStop('), 'types 缺');
@@ -115,6 +116,23 @@ console.log('\n[C] 契约一致性');
   check('C16 原生部署保持不变', deploySrc.includes('export async function deployRemote'), 'remote-deploy.ts 被改坏');
   check('C17 Docker 部署也做取消检查',
     dockerSrc.includes('checkCancel'), 'remote-docker.ts 未支持取消');
+
+  // Docker 部署后，远端运行时面板的启停/日志必须走 compose（否则面板失效）
+  check('C18 部署记录带部署方式',
+    /mode\?:\s*'native'\s*\|\s*'docker'/.test(botSrc), 'RemoteBotRecord 缺 mode');
+  check('C19 状态查询按部署方式分流',
+    botSrc.includes('deployModeOf(profile.id)') && botSrc.includes('dockerStatusWith'),
+    'remote-bot.ts 未按 mode 分流');
+  check('C20 启停按部署方式分流',
+    botSrc.includes('dockerControl'), 'remote-bot.ts 未接 Docker 启停');
+  check('C21 日志按部署方式分流',
+    botSrc.includes('dockerLogs'), 'remote-bot.ts 未接 Docker 日志');
+  check('C22 Docker 状态用 compose ps 判断',
+    botSrc.includes('docker compose ps'), 'Docker 状态未用 compose ps');
+  check('C23 Docker 日志用 compose logs',
+    botSrc.includes('docker compose logs'), 'Docker 日志未用 compose logs');
+  check('C24 部署时把 mode 写进记录',
+    ipcSrc.includes("mode: input.mode === 'docker' ? 'docker' : 'native'"), 'ipc 未记录 mode');
 }
 
 /* ------------------------------ D 段：安全约束 ------------------------------ */
