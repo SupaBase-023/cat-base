@@ -11,8 +11,13 @@
  * 3. **长截图 = 同区域连续切片 + 纵向拼接**：覆盖层在抓下一段时**先隐藏自己**，
  *    让用户去滚动目标内容；工具条是另一个小窗口，不挡屏幕。
  * 4. **不删文件**：截图只往 `userData/screenshots/` 写，不清理。
+ *
+ * ## P2-4：与聊天工作台打通
+ * ------------------------
+ * - `Ctrl+Alt+S` **全局快捷键**（Electron globalShortcut）：任何页面都能唤起框选。
+ * - 覆盖层保存时如果当前处于「发到聊天」模式，图片会落盘成聊天附件并推给聊天页草稿。
  */
-import { BrowserWindow, clipboard, desktopCapturer, nativeImage, screen, shell } from 'electron';
+import { BrowserWindow, clipboard, desktopCapturer, globalShortcut, nativeImage, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -364,4 +369,43 @@ export function getCaptureOverlay(): BrowserWindow | null {
 /** 取工具条窗口句柄（供真机验证脚本驱动 UI）。 */
 export function getCaptureToolbar(): BrowserWindow | null {
   return toolbarWin && !toolbarWin.isDestroyed() ? toolbarWin : null;
+}
+
+/* --------------------------- 全局快捷键（P2-4） --------------------------- */
+
+/** 默认截图快捷键（与上游 NapCatQQ-Desktop 一致）。 */
+export const DEFAULT_CAPTURE_SHORTCUT = 'Ctrl+Alt+S';
+
+/**
+ * 全局快捷键唤起截图：抓**当前鼠标所在显示器**。
+ * 用 globalShortcut（系统级）而不是渲染层键盘事件：聊天页没打开时也要能截。
+ */
+export function registerCaptureShortcut(onTrigger: () => void): { ok: boolean; reason?: string } {
+  try {
+    const ok = globalShortcut.register(DEFAULT_CAPTURE_SHORTCUT, () => {
+      try { onTrigger(); } catch { /* ignore */ }
+    });
+    if (!ok) {
+      return { ok: false, reason: `快捷键 ${DEFAULT_CAPTURE_SHORTCUT} 已被其他程序占用` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
+/** 注销全局快捷键（退出时必须调，否则会残留注册）。 */
+export function unregisterCaptureShortcut(): void {
+  try {
+    if (globalShortcut.isRegistered(DEFAULT_CAPTURE_SHORTCUT)) {
+      globalShortcut.unregister(DEFAULT_CAPTURE_SHORTCUT);
+    }
+  } catch { /* ignore */ }
+}
+
+/** 鼠标当前所在显示器的抓屏源 id（`screen:<displayId>`）。 */
+export function cursorScreenSourceId(): string {
+  const pt = screen.getCursorScreenPoint();
+  const disp = screen.getDisplayNearestPoint(pt);
+  return `screen:${disp.id}`;
 }

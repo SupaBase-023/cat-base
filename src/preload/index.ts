@@ -183,7 +183,7 @@ const api: ShellApi = {
 
   chatConversations: (botId) => invoke('chat:conversations', botId),
   chatHistory: (botId, convKey, limit, fromKernel) => invoke('chat:history', botId, convKey, limit, fromKernel),
-  chatSend: (botId, convKey, text, replyTo, atUserId) => invoke('chat:send', botId, convKey, text, replyTo, atUserId),
+  chatSend: (botId, convKey, text, replyTo, atUserId, attachments) => invoke('chat:send', botId, convKey, text, replyTo, atUserId, attachments),
   chatRecall: (botId, messageId, convKey) => invoke('chat:recall', botId, messageId, convKey),
   chatForward: (botId, messageId) => invoke('chat:forward', botId, messageId),
   chatSearch: (botId, keyword, convKey, limit) => invoke('chat:search', botId, keyword, convKey, limit),
@@ -192,7 +192,12 @@ const api: ShellApi = {
   chatEventsStart: (botId) => invoke('chat:eventsStart', botId),
   chatEventsStop: () => invoke('chat:eventsStop'),
   onChatMessage: (cb) => subscribe('chat:message', cb),
-  onChatEventStatus: (cb) => subscribe('chat:status', cb)
+  onChatEventStatus: (cb) => subscribe('chat:status', cb),
+  chatPickFiles: () => invoke('chat:pickFiles'),
+  chatAttachBytes: (items) => invoke('chat:attachBytes', items),
+  chatMediaDataUrl: (p) => invoke('chat:mediaDataUrl', p),
+  chatSaveImageAttachment: (dataUrl, prefix) => invoke('chat:saveImageAttachment', dataUrl, prefix),
+  onChatAttachmentAvailable: (cb) => subscribe('chat:attachment', cb)
 };
 
 contextBridge.exposeInMainWorld('shellApi', api);

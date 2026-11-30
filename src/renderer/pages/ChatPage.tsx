@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  Bot, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage
+  Bot, ChatAttachment, ChatConversation, ChatEventStatus, ChatForwardNode, ChatMessage
 } from '../../shared/types';
 import { Card, Chip, Empty, Icon, PageHead } from '../ui';
 
@@ -36,6 +36,22 @@ function replyLabel(m: ChatMessage): string | null {
   return null;
 }
 
+/**
+ * 收到的图片：内核给的可能是 http 直链，也可能是本机缓存路径。
+ * http 直链直接用；本机路径要主进程读成 dataURL（渲染层不能直接读本地文件）。
+ */
+function imageSrcOf(m: ChatMessage): { url?: string; local?: string } {
+  for (const s of m.segments) {
+    if (s.type !== 'image') continue;
+    const url = String(s.data?.url ?? '').trim();
+    const file = String(s.data?.file ?? '').trim();
+    if (/^https?:\/\//i.test(url)) return { url };
+    if (file && !/^(base64:\/\/|https?:\/\/)/i.test(file)) return { local: file };
+    if (file) return { url: file };
+  }
+  return {};
+}
+
 export function ChatPage({ onToast }: Props): JSX.Element {
   const api = window.shellApi;
   const [bots, setBots] = useState<Bot[]>([]);
@@ -69,6 +85,10 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   const [forwardLoading, setForwardLoading] = useState(false);
   /** 清空二次确认：'current' 清当前会话 / 'all' 清该 Bot 全部 */
   const [confirmClear, setConfirmClear] = useState<'' | 'current' | 'all'>('');
+  /** 待发送附件（图片 / 文件）。切会话时清空，避免把 A 的附件发给 B。 */
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  /** 输入框是否正在拖拽悬停（用于高亮提示） */
+  const [dropActive, setDropActive] = useState(false);
 
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -187,10 +207,37 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     };
   }, [api, loadMessages, upsertMessage]);
 
-  // 自动滚到底（只滚消息容器，不动祖先）
+  /** 自动滚到底（只滚消息容器，不动祖先） */
   useEffect(() => {
     if (!searchMode && messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
   }, [messages, searchMode]);
+
+  /* ---------------------------- 收到图片的显示 ---------------------------- */
+  /** 本机图片路径 → dataURL 缓存（避免每次渲染都读盘）。 */
+  const [imgCache, setImgCache] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const wanted = new Set<string>();
+    for (const m of messages) {
+      const { local } = imageSrcOf(m);
+      if (local) wanted.add(local);
+    }
+    const missing = [...wanted].filter((p) => !(p in imgCache));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const pairs = await Promise.all(missing.map(async (p) => {
+        try {
+          const r = await api.chatMediaDataUrl(p);
+          return r.ok && r.dataUrl ? ([p, r.dataUrl] as const) : null;
+        } catch { return null; }
+      }));
+      if (cancelled) return;
+      const okPairs = pairs.filter((x): x is readonly [string, string] => x !== null);
+      if (okPairs.length === 0) return;
+      setImgCache((prev) => ({ ...prev, ...Object.fromEntries(okPairs) }));
+    })();
+    return () => { cancelled = true; };
+  }, [messages, api, imgCache]);
 
   /* ---------------------------- 操作 ---------------------------- */
   /**
@@ -240,7 +287,8 @@ export function ChatPage({ onToast }: Props): JSX.Element {
   };
 
   const send = async (): Promise<void> => {
-    if (!botId || !convKey || !input.trim() || sending) return;
+    if (!botId || !convKey || sending) return;
+    if (!input.trim() && attachments.length === 0) return;
     // 请求快照：切 Bot / 切会话期间发出的旧回包一律丢弃（QA P1-E）
     const epoch = epochRef.current;
     const forBotId = botId;
@@ -250,20 +298,96 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     setSending(true);
     try {
       const at = /^\d+$/.test(atUserId.trim()) ? Number(atUserId.trim()) : undefined;
-      const r = await api.chatSend(forBotId, forConvKey, input, replyTo ?? undefined, at);
+      const r = await api.chatSend(forBotId, forConvKey, input, replyTo ?? undefined, at, attachments);
       if (!stillCurrent()) return;
       if (!r.ok) { onToast(r.reason ?? '发送失败', 'err'); return; }
       if (r.message) upsertMessage(r.message); // 不依赖跨进程事件，幂等兜底（QA P2-4）
       setInput('');
       setReplyTo(null);
       setAtUserId('');
+      setAttachments([]);
       void loadConvs(forBotId, true);
+      // 部分成功（消息已发但文件上传失败）要如实告知，不能当作全成功
+      if (r.reason) onToast(r.reason, 'err');
     } catch (err) {
       if (stillCurrent()) onToast((err as Error).message, 'err');
     } finally {
       if (epoch === epochRef.current) setSending(false);
     }
   };
+
+  /* ---------------------------- 附件（P2-4） ---------------------------- */
+
+  /** 把浏览器 File 对象转成主进程可落盘的字节。 */
+  const filesToBytes = async (files: File[]): Promise<Array<{ name: string; bytes: ArrayBuffer }>> => {
+    const out: Array<{ name: string; bytes: ArrayBuffer }> = [];
+    for (const f of files) {
+      try {
+        out.push({ name: f.name || 'attachment', bytes: await f.arrayBuffer() });
+      } catch { /* 单个文件读失败就跳过，不影响其余 */ }
+    }
+    return out;
+  };
+
+  /** 加入附件（去重：同名同大小视为同一个）。 */
+  const addAttachments = useCallback((list: ChatAttachment[]): void => {
+    if (!list.length) return;
+    setAttachments((prev) => {
+      const out = [...prev];
+      for (const a of list) {
+        if (out.some((x) => x.path === a.path)) continue;
+        out.push(a);
+      }
+      return out.slice(0, 8); // 与上游一致：一次最多 8 个附件
+    });
+  }, []);
+
+  /** 拖拽文件进输入区。 */
+  const onDrop = async (e: React.DragEvent): Promise<void> => {
+    e.preventDefault();
+    setDropActive(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (!files.length) return;
+    const items = await filesToBytes(files);
+    if (!items.length) { onToast('没有读到文件内容', 'err'); return; }
+    const r = await api.chatAttachBytes(items);
+    if (!r.ok) { onToast(r.reason ?? '附件读取失败', 'err'); return; }
+    addAttachments(r.attachments);
+    onToast(`已添加 ${r.attachments.length} 个附件`, 'ok');
+  };
+
+  /** 粘贴（截图工具粘贴的图片走这条路）。 */
+  const onPaste = async (e: React.ClipboardEvent): Promise<void> => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (!files.length) return; // 普通文本粘贴交给 textarea 默认行为
+    e.preventDefault();
+    const items = await filesToBytes(files);
+    if (!items.length) return;
+    const r = await api.chatAttachBytes(items);
+    if (!r.ok) { onToast(r.reason ?? '附件读取失败', 'err'); return; }
+    addAttachments(r.attachments);
+    onToast(`已添加 ${r.attachments.length} 个附件`, 'ok');
+  };
+
+  /** 系统文件选择框。 */
+  const pickFiles = async (): Promise<void> => {
+    try {
+      const r = await api.chatPickFiles();
+      if (!r.ok) { onToast(r.reason ?? '选择文件失败', 'err'); return; }
+      addAttachments(r.attachments);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    }
+  };
+
+  /** 截图 → 直接进草稿（覆盖层「发到聊天」按钮或全局快捷键后的保存）。 */
+  useEffect(() => {
+    const off = api.onChatAttachmentAvailable((a) => {
+      addAttachments([a]);
+      onToast(`截图已加入输入框：${a.name}`, 'ok');
+    });
+    return off;
+  }, [api, addAttachments, onToast]);
 
   const recall = async (m: ChatMessage): Promise<void> => {
     if (m.messageId === null) { onToast('这条消息没有 message_id，无法撤回', 'info'); return; }
@@ -334,7 +458,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
 
   const switchBot = (next: string): void => {
     if (next === botId) return;
-    epochRef.current += 1;      // 让所有在途请求失效
+        epochRef.current += 1;      // 让所有在途请求失效
     convSeqRef.current += 1;
     msgSeqRef.current += 1;
     forwardSeqRef.current += 1;
@@ -343,6 +467,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
     setConvKey('');
     setConvs([]);              // 切 Bot 立即清掉上一个 Bot 的会话（QA P1-4）
     setMessages([]);
+    setAttachments([]);        // 附件跟着会话走，切 Bot 必须清
     // 一并复位所有在途 UI 状态，避免旧 Bot 的 loading / 弹层残留在新界面（QA P1-E）
     setSearchMode(false);
     setSearchResults([]);
@@ -382,7 +507,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
         epochRef.current += 1; msgSeqRef.current += 1; forwardSeqRef.current += 1;
         setConvKey(c.key); setMessages([]); setSearchMode(false); setSearchResults([]);
         setSearching(false); setSending(false); setForwardNodes(null); setForwardLoading(false);
-        setReplyTo(null); setConfirmClear('');
+        setReplyTo(null); setConfirmClear(''); setAttachments([]);  // 附件不跨会话
       }}>
       <span className={`chat-conv-avatar ${c.kind}`}>{c.kind === 'group' ? '群' : c.name.slice(0, 1)}</span>
       <span className="chat-conv-body">
@@ -527,6 +652,7 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                 {messages.map((m) => {
                   const fid = forwardIdOf(m);
                   const rl = replyLabel(m);
+                  const img = imageSrcOf(m);
                   return (
                     <div key={m.id} className={`chat-msg${m.self ? ' self' : ''}${m.recalled ? ' recalled' : ''}`}>
                       {!m.self ? <span className="chat-msg-avatar">{m.senderName.slice(0, 1)}</span> : null}
@@ -538,6 +664,12 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                         <div className="chat-bubble">
                           {rl ? <div className="chat-msg-reply">{rl}</div> : null}
                           {m.recalled ? <span className="chat-recalled-tag">该消息已撤回</span> : m.text}
+                          {img.url ? (
+                            <img className="chat-msg-image" src={img.url} alt="图片" loading="lazy" />
+                          ) : null}
+                          {img.local && imgCache[img.local] ? (
+                            <img className="chat-msg-image" src={imgCache[img.local]} alt="图片" loading="lazy" />
+                          ) : null}
                           {fid ? (
                             <button className="chat-forward-link" onClick={() => void openForward(fid)}>
                               查看合并转发内容 →
@@ -560,11 +692,28 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                 })}
               </div>
 
-              <div className="chat-compose">
+              <div
+                className={`chat-compose${dropActive ? ' drop-active' : ''}`}
+                onDragOver={(e) => { e.preventDefault(); setDropActive(true); }}
+                onDragLeave={() => setDropActive(false)}
+                onDrop={(e) => { void onDrop(e); }}
+              >
                 {replyTo !== null ? (
                   <div className="chat-compose-tag">
                     回复 #{replyTo}
                     <button onClick={() => setReplyTo(null)} aria-label="取消回复"><Icon name="close" size={12} /></button>
+                  </div>
+                ) : null}
+                {attachments.length > 0 ? (
+                  <div className="chat-attach-list">
+                    {attachments.map((a) => (
+                      <span key={a.path} className={`chat-attach${a.kind === 'image' ? ' image' : ''}`}>
+                        {a.kind === 'image' ? '🖼' : '📎'} {a.name}
+                        <span className="tiny">（{Math.max(1, Math.round(a.size / 1024))} KB）</span>
+                        <button onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== a.path))}
+                          aria-label={`移除附件 ${a.name}`}><Icon name="close" size={11} /></button>
+                      </span>
+                    ))}
                   </div>
                 ) : null}
                 <div className="chat-compose-row">
@@ -572,15 +721,23 @@ export function ChatPage({ onToast }: Props): JSX.Element {
                     onChange={(e) => setAtUserId(e.target.value.replace(/\D/g, ''))}
                     title="可选：填写要 @ 的 QQ 号（群聊有效）" />
                   <textarea ref={inputRef} className="input chat-input"
-                    placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"
+                    placeholder="输入消息…（Enter 发送，Shift+Enter 换行；可拖拽/粘贴图片与文件）"
                     value={input} onChange={(e) => setInput(e.target.value)}
+                    onPaste={(e) => { void onPaste(e); }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
                     }} />
-                  <button className="btn btn-primary chat-send-btn" disabled={sending || !input.trim()}
+                  <button className="btn btn-sm btn-ghost" onClick={() => void pickFiles()}
+                    title="选择文件（图片会作为图片发送，其余作为文件上传）">
+                    <Icon name="paperclip" size={14} />
+                  </button>
+                  <button className="btn btn-primary chat-send-btn" disabled={sending || (!input.trim() && attachments.length === 0)}
                     onClick={() => void send()}>
                     <Icon name="send" size={15} /> {sending ? '发送中' : '发送'}
                   </button>
+                </div>
+                <div className="tiny chat-compose-hint">
+                  截图：按 Ctrl+Alt+S 唤起框选，完成后点「发到聊天」即插入输入框（也可直接把图片拖进来）。
                 </div>
               </div>
             </>

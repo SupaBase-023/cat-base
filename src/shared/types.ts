@@ -662,7 +662,22 @@ export interface ShellApi {
   /** 读某个会话的历史：优先本地 JSONL，可选从内核补拉并合并去重 */
   chatHistory(botId: string, convKey: string, limit?: number, fromKernel?: boolean): Promise<ChatHistoryResult>;
   /** 发送文字消息（replyTo→[CQ:reply]，atUserId→[CQ:at]），均用数组段规避 CQ 转义 */
-  chatSend(botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number): Promise<ChatSendResult>;
+  chatSend(botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number, attachments?: ChatAttachment[]): Promise<ChatSendResult>;
+
+  /** 主进程打开系统文件选择框，返回落盘后的附件（可多选）。 */
+  chatPickFiles(): Promise<{ ok: boolean; reason?: string; attachments: ChatAttachment[] }>;
+
+  /** 渲染层拖拽/粘贴得到的字节，交主进程落盘成附件。 */
+  chatAttachBytes(items: Array<{ name: string; bytes: ArrayBuffer }>): Promise<{ ok: boolean; reason?: string; attachments: ChatAttachment[] }>;
+
+  /** 读取本地图片并转成 dataURL（渲染层显示内核发来的图片用）。 */
+  chatMediaDataUrl(path: string): Promise<{ ok: boolean; reason?: string; dataUrl?: string }>;
+
+  /** 把一张 dataURL 图片存成聊天附件（截图后直接进草稿）。 */
+  chatSaveImageAttachment(dataUrl: string, prefix?: string): Promise<{ ok: boolean; reason?: string; attachment?: ChatAttachment }>;
+
+  /** 截图完成时主进程推送（用于把截图插进聊天草稿）。 */
+  onChatAttachmentAvailable(cb: (a: ChatAttachment) => void): () => void;
   /** 撤回自己发送的消息（可带 convKey 缩小本地标记扫描范围） */
   chatRecall(botId: string, messageId: number, convKey?: string): Promise<ChatActionResult>;
   /** 读取合并转发内容（传转发资源 ID / resid 字符串，不是 message_id） */
@@ -1107,8 +1122,33 @@ export interface RemoteLogsResult {
 
 /* ============================ 聊天工作台（P1） ============================ */
 
-/** 会话类型：群聊 / 私聊。 */
+/** 聊天附件类型。 */
 export type ChatConvKind = 'group' | 'private';
+
+/**
+ * 聊天附件（P2-4）。
+ *
+ * image 走 send_msg 的 image 段（内核支持 base64:// 与本地路径）；
+ * file 走 upload_group_file / upload_private_file（内核接口，必须给本地路径）。
+ */
+export interface ChatAttachment {
+  kind: 'image' | 'file';
+  /** 显示名（含扩展名） */
+  name: string;
+  /** 本机绝对路径；主进程会校验存在性与大小 */
+  path: string;
+  /** 字节数 */
+  size: number;
+  /** 图片的 dataURL 预览（可选） */
+  preview?: string;
+}
+
+/** 附件校验结果。 */
+export interface ChatAttachmentCheck {
+  ok: boolean;
+  reason?: string;
+  attachment?: ChatAttachment;
+}
 
 /**
  * 会话唯一键，形如 `group:123456` / `private:10001`。

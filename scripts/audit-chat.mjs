@@ -316,10 +316,13 @@ const channelMap = {
   chatConversations: 'chat:conversations', chatHistory: 'chat:history', chatSend: 'chat:send',
   chatRecall: 'chat:recall', chatForward: 'chat:forward', chatSearch: 'chat:search',
   chatClear: 'chat:clear', chatStoreInfo: 'chat:storeInfo',
-  chatEventsStart: 'chat:eventsStart', chatEventsStop: 'chat:eventsStop'
+  chatEventsStart: 'chat:eventsStart', chatEventsStop: 'chat:eventsStop',
+  // P2-4 附件通道
+  chatPickFiles: 'chat:pickFiles', chatAttachBytes: 'chat:attachBytes',
+  chatMediaDataUrl: 'chat:mediaDataUrl', chatSaveImageAttachment: 'chat:saveImageAttachment'
 };
 const definedMethods = [...typesSrc.matchAll(/^\s{2}(chat[A-Z]\w*)\(/gm)].map((m) => m[1]);
-check('ShellApi 定义 10 个 chat* 方法', definedMethods.length === 10, `${definedMethods.length}`);
+check('ShellApi 定义 14 个 chat* 方法', definedMethods.length === 14, `${definedMethods.length}`);
 for (const [method, channel] of Object.entries(channelMap)) {
   check(`types 定义 ${method}`, definedMethods.includes(method));
   // 精确：方法名紧跟 invoke('对应 channel'

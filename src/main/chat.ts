@@ -19,9 +19,11 @@
  * index.ts 订阅后转发到渲染层，与 terminalEvents 同一套路。
  */
 import path from 'node:path';
+import fs from 'node:fs';
+import { dialog } from 'electron';
 import { EventEmitter } from 'node:events';
 import type {
-  ChatActionResult, ChatConversation, ChatConversationList, ChatEventStatus,
+  ChatActionResult, ChatAttachment, ChatConversation, ChatConversationList, ChatEventStatus,
   ChatForwardResult, ChatHistoryResult, ChatMessage, ChatSearchResult, ChatSendResult
 } from '../shared/types';
 import { onebotCall } from './debug-console';
@@ -30,6 +32,7 @@ import { getBot } from './bots';
 import { logInfo, logWarn } from './log-tail';
 import * as norm from './chat-normalize';
 import * as store from './chat-store';
+import * as attach from './chat-attachments';
 
 /** 聊天工作台事件总线（供 index.ts 订阅转发渲染层）。 */
 export const chatEvents = new EventEmitter();
@@ -37,9 +40,12 @@ chatEvents.setMaxListeners(0);
 
 /** 本地存储根目录；由 initChat 注入。 */
 let storeDir = '';
+/** userData 根目录（附件落盘用）；由 initChat 注入。 */
+let userDataDir = '';
 
-export function initChat(userDataDir: string): void {
-  storeDir = path.join(userDataDir, 'chat');
+export function initChat(dir: string): void {
+  storeDir = path.join(dir, 'chat');
+  userDataDir = dir;
   logInfo(`聊天工作台：本地消息目录 ${storeDir}`);
 }
 
@@ -117,6 +123,27 @@ export async function chatConversations(botId: string): Promise<ChatConversation
 
 /* ---------------------------- 历史消息 ---------------------------- */
 
+/**
+ * 内核是否在抱怨「锚点不存在」。
+ * SnowCat 的私聊历史接口会抛「消息undefined不存在」/「消息0不存在」，意思是
+ * 「必须给我一条真实存在的消息当起点」。
+ */
+export function needsAnchor(reason: string): boolean {
+  return /消息.*不存在/.test(reason);
+}
+
+/** 本地已知最新的、且带内核 message_id 的那条消息（拿来当锚点）。 */
+function latestKnownMessageId(botId: string, convKey: string): number | null {
+  try {
+    const all = store.readMessages(storeDir, botId, convKey, 200);
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const mid = all[i].messageId;
+      if (typeof mid === 'number' && Number.isFinite(mid) && mid > 0) return mid;
+    }
+  } catch { /* 读不到就当没有锚点 */ }
+  return null;
+}
+
 export async function chatHistory(
   botId: string, convKey: string, limit = 200, fromKernel = false
 ): Promise<ChatHistoryResult> {
@@ -133,7 +160,35 @@ export async function chatHistory(
     const params = parsed.kind === 'group'
       ? { group_id: parsed.targetId, count }
       : { user_id: parsed.targetId, count };
-    const r = await callData(botId, action, params);
+    let r = await callData(botId, action, params);
+    /**
+     * 真机坑（SnowCat 9.9.37）：**私聊**的 `get_friend_msg_history` 走「取首屏最新消息」分支时
+     * 恒返回空 → 内核抛「消息undefined不存在」。群聊没这问题。
+     *
+     * 内核的语义是：以一条**已存在的消息**为锚点往回翻（实测传 message_seq=某条已存在的
+     * message_id 就能翻出更早的消息）。所以私聊的兜底是：**拿本地已知最新的那条消息当锚点**再试一次。
+     */
+    if (!r.ok && parsed.kind === 'private' && needsAnchor(r.reason ?? '')) {
+      const anchor = latestKnownMessageId(botId, convKey);
+      if (anchor !== null) {
+        const retry = await callData(botId, action, { user_id: parsed.targetId, count, message_seq: anchor });
+        if (retry.ok) {
+          r = retry;
+          logInfo(`聊天历史补拉（私聊）改用锚点 message_seq=${anchor} 成功`);
+        } else {
+          r = {
+            ok: false,
+            reason: `该内核的私聊历史必须以一条已存在的消息为起点，锚点回溯也失败：${retry.reason ?? '未知原因'}`
+          };
+        }
+      } else {
+        r = {
+          ok: false,
+          reason: '该内核的私聊历史必须以一条已存在的消息为起点；底座只能用「已经收到的消息」往回翻，'
+            + '这个会话目前还没有收到过消息（群聊历史不受影响）'
+        };
+      }
+    }
     if (r.ok) {
       // 直接把原始 data 交给解析器（extractHistoryMessages 兼容 data.messages / data 数组）
       const items = norm.extractHistoryMessages(r.data);
@@ -157,26 +212,138 @@ export async function chatHistory(
   };
 }
 
+/* ---------------------------- 附件（P2-4） ---------------------------- */
+
+/** 附件事件总线：截图完成 / 外部插入时通知渲染层。 */
+export const chatAttachmentEvents = new EventEmitter();
+chatAttachmentEvents.setMaxListeners(0);
+
+/** 通知渲染层「有一个新附件可用」（截图完成后插进聊天草稿）。 */
+export function publishAttachment(a: ChatAttachment): void {
+  chatAttachmentEvents.emit('attachment', a);
+}
+
+/** 把渲染层传来的字节落盘成附件（拖拽 / 粘贴）。 */
+export function chatAttachBytes(
+  items: Array<{ name: string; bytes: ArrayBuffer }>
+): { ok: boolean; reason?: string; attachments: ChatAttachment[] } {
+  const out: ChatAttachment[] = [];
+  for (const it of items ?? []) {
+    try {
+      const buf = Buffer.from(new Uint8Array(it.bytes));
+      out.push(attach.saveUpload(userDataDir, it.name, buf));
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message, attachments: out };
+    }
+  }
+  return { ok: true, attachments: out };
+}
+
+/** 主进程打开系统文件选择框，返回落盘后的附件。 */
+export async function chatPickFiles(): Promise<{ ok: boolean; reason?: string; attachments: ChatAttachment[] }> {
+  const r = await dialog.showOpenDialog({
+    title: '选择要发送的文件',
+    properties: ['openFile', 'multiSelections']
+  });
+  if (r.canceled || r.filePaths.length === 0) return { ok: true, attachments: [] };
+  const out: ChatAttachment[] = [];
+  for (const p of r.filePaths) {
+    try {
+      out.push(attach.saveUpload(userDataDir, path.basename(p), fs.readFileSync(p)));
+    } catch (e) {
+      return { ok: false, reason: `读取文件失败：${(e as Error).message}`, attachments: out };
+    }
+  }
+  return { ok: true, attachments: out };
+}
+
+/** 读取本地图片转 dataURL（渲染层显示内核发来的图片）。 */
+export function chatMediaDataUrl(p: string): { ok: boolean; reason?: string; dataUrl?: string } {
+  try {
+    if (!p || !fs.existsSync(p)) return { ok: false, reason: '文件不存在' };
+    const st = fs.statSync(p);
+    if (st.size > 20 * 1024 * 1024) return { ok: false, reason: '图片过大，无法预览' };
+    const ext = path.extname(p).toLowerCase();
+    const mime = ext === '.png' ? 'image/png'
+      : ext === '.gif' ? 'image/gif'
+      : ext === '.webp' ? 'image/webp'
+      : ext === '.bmp' ? 'image/bmp'
+      : 'image/jpeg';
+    const b64 = fs.readFileSync(p).toString('base64');
+    return { ok: true, dataUrl: `data:${mime};base64,${b64}` };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
+/**
+ * 把一张 dataURL 图片存成聊天附件，并推给渲染层（插进当前会话草稿）。
+ *
+ * 落盘目录用 `chat-uploads/`（不是 `screenshots/`）：内核要按**绝对路径**读这个文件，
+ * 两个目录混用会让「附件」和「截图存档」分叉。
+ */
+export function chatSaveImageAttachment(
+  dataUrl: string, prefix = 'shot'
+): { ok: boolean; reason?: string; attachment?: ChatAttachment } {
+  const m = /^data:image\/[a-z+]+;base64,(.*)$/i.exec(String(dataUrl ?? ''));
+  if (!m) return { ok: false, reason: '不是合法的图片 dataURL' };
+  const buf = Buffer.from(m[1], 'base64');
+  const d = new Date();
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const name = `${prefix}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+  try {
+    const a = attach.saveUpload(userDataDir, name, buf);
+    publishAttachment(a);
+    logInfo(`截图已加入聊天草稿：${a.name}`);
+    return { ok: true, attachment: a };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
 /* ---------------------------- 发送消息 ---------------------------- */
 
 export async function chatSend(
-  botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number
+  botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number,
+  attachments?: ChatAttachment[]
 ): Promise<ChatSendResult> {
   const parsed = norm.parseConvKey(convKey);
   if (!parsed) return { ok: false, reason: '会话标识非法' };
   const body = text.trim();
-  if (!body) return { ok: false, reason: '消息内容不能为空' };
+  const list = attachments ?? [];
+  if (!body && list.length === 0) return { ok: false, reason: '消息内容不能为空' };
   if (body.length > 5000) return { ok: false, reason: '单条消息过长（上限 5000 字）' };
   if (!storeReady()) return { ok: false, reason: '本地消息存储尚未初始化' };
 
+  // 附件分组：图片走 send_msg 的 image 段；普通文件走 upload_group_file / upload_private_file
+  const { images, files } = attach.partitionAttachments(list);
+
   const built = norm.buildSendMessage(body, replyTo, atUserId);
+  const segs = [...built.message, ...attach.buildImageSegments(images)];
   const params: Record<string, unknown> = {
     message_type: parsed.kind,
     ...(parsed.kind === 'group' ? { group_id: parsed.targetId } : { user_id: parsed.targetId }),
-    message: built.message
+    message: segs
   };
-  const r = await callData(botId, 'send_msg', params);
-  if (!r.ok) return { ok: false, reason: r.reason ?? '发送失败' };
+
+  let r: { ok: boolean; data?: unknown; reason?: string };
+  if (segs.length > 0) {
+    r = await callData(botId, 'send_msg', params);
+    if (!r.ok) return { ok: false, reason: r.reason ?? '发送失败' };
+  } else {
+    r = { ok: true, data: {} };
+  }
+
+  // 普通文件：走内核的群/私文件上传接口（与 send_msg 是两条独立链路）
+  const fileErrors: string[] = [];
+  for (const f of files) {
+    const action = parsed.kind === 'group' ? 'upload_group_file' : 'upload_private_file';
+    const fp = parsed.kind === 'group'
+      ? { group_id: parsed.targetId, file: f.path, name: f.name }
+      : { user_id: parsed.targetId, file: f.path, name: f.name };
+    const fr = await callData(botId, action, fp);
+    if (!fr.ok) fileErrors.push(`${f.name}：${fr.reason ?? '上传失败'}`);
+  }
 
   const d = (r.data ?? {}) as Record<string, unknown>;
   // 负整数 message_id 是 NapCat 常态，正则必须接受负号（QA P1-6）
@@ -184,7 +351,8 @@ export async function chatSend(
     : typeof d.message_id === 'string' && /^-?\d+$/.test(d.message_id) ? Number(d.message_id) : null;
   const selfId = selfIdOf(botId) ?? 0;
   const now = Math.floor(Date.now() / 1000);
-  const segments = norm.parseMessage(built.message);
+  // 用实际发出的段（含图片）解析，界面气泡才会显示 [图片] 而不是空白
+  const segments = norm.parseMessage(segs);
   const msg: ChatMessage = {
     // 有 message_id 用之（可与随后上报的 message_sent 归并）；无则 pending 占位，界面据 id 去重
     id: messageId !== null ? `${botId}:${messageId}` : `${botId}:pending:${now}:${Math.random().toString(36).slice(2, 7)}`,
@@ -192,12 +360,16 @@ export async function chatSend(
     userId: selfId, self: true, senderName: '我',
     segments,
     text: norm.segmentsToText(segments), // 与类型契约一致：text = segments 拼接（QA P2-3）
-    raw: JSON.stringify(built.message), time: now,
+    raw: JSON.stringify(segs), time: now,
     ...(replyTo ? { replyTo } : {})
   };
   store.appendMessages(storeDir, botId, convKey, [msg]);
   chatEvents.emit('message', msg);
   logInfo(`聊天发送：${convKey} → message_id=${messageId ?? 'pending'}`);
+  // 图片/文字已发出，但文件上传失败时要让用户知道（不能装作全成功）
+  if (fileErrors.length > 0) {
+    return { ok: true, message: msg, reason: `消息已发送，但以下文件上传失败：${fileErrors.join('；')}` };
+  }
   return { ok: true, message: msg };
 }
 

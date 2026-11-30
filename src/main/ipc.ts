@@ -72,7 +72,8 @@ import {
 } from './debug-console';
 import {
   chatConversations, chatHistory, chatSend, chatRecall, chatForward, chatSearch,
-  chatClear, chatStoreDir, startChatEvents, stopChatEvents
+  chatClear, chatStoreDir, startChatEvents, stopChatEvents,
+  chatAttachBytes, chatPickFiles, chatMediaDataUrl, chatSaveImageAttachment
 } from './chat';
 
 function send(channel: string, payload: unknown): void {
@@ -668,8 +669,8 @@ export function registerIpc(): void {
   ipcMain.handle('chat:conversations', (_e, botId: string) => chatConversations(botId));
   ipcMain.handle('chat:history', (_e, botId: string, convKey: string, limit?: number, fromKernel?: boolean) =>
     chatHistory(botId, convKey, limit ?? 200, fromKernel ?? false));
-  ipcMain.handle('chat:send', (_e, botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number) =>
-    chatSend(botId, convKey, text, replyTo, atUserId));
+  ipcMain.handle('chat:send', (_e, botId: string, convKey: string, text: string, replyTo?: number, atUserId?: number, attachments?: unknown) =>
+    chatSend(botId, convKey, text, replyTo, atUserId, (attachments ?? []) as Parameters<typeof chatSend>[5]));
   ipcMain.handle('chat:recall', (_e, botId: string, messageId: number, convKey?: string) =>
     chatRecall(botId, messageId, convKey));
   ipcMain.handle('chat:forward', (_e, botId: string, resId: string) => chatForward(botId, String(resId ?? '')));
@@ -679,6 +680,15 @@ export function registerIpc(): void {
   ipcMain.handle('chat:storeInfo', () => ({ dir: chatStoreDir() }));
   ipcMain.handle('chat:eventsStart', (_e, botId: string) => startChatEvents(botId));
   ipcMain.handle('chat:eventsStop', () => { stopChatEvents(); return true; });
+
+  /* ---- P2-4 附件（发图 / 发文件） ---- */
+  ipcMain.handle('chat:pickFiles', () => chatPickFiles());
+  ipcMain.handle('chat:attachBytes', (_e, items: unknown) =>
+    chatAttachBytes((items ?? []) as Array<{ name: string; bytes: ArrayBuffer }>));
+  ipcMain.handle('chat:mediaDataUrl', (_e, p: string) => chatMediaDataUrl(String(p ?? '')));
+  // 截图直接进聊天草稿（与「保存到截图目录」并列的第二个出口）
+  ipcMain.handle('chat:saveImageAttachment', (_e, dataUrl: string, prefix?: string) =>
+    chatSaveImageAttachment(String(dataUrl ?? ''), prefix ? String(prefix) : undefined));
 }
 
 export function emitToRenderer(channel: string, payload: unknown): void {

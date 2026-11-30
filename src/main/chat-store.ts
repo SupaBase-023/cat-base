@@ -111,6 +111,8 @@ export function appendMessages(dir: string, botId: string, convKey: string, inco
   let added = 0;
   const merged = [...existing];
   for (const m of incoming) {
+    // 防御：一条坏数据不该让整批写入失败（调用方通常已过滤，这里再兜一层）
+    if (!m || typeof m !== 'object' || typeof (m as ChatMessage).id !== 'string') continue;
     if (!known.has(m.id)) { added++; known.add(m.id); }
     merged.push(m); // 即便已存在也要 push：后写覆盖（内容更新 / 撤回标记）
   }

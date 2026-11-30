@@ -20,9 +20,12 @@ import { initComponents } from './component-manager';
 import { initRemoteBots } from './remote-bot';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
-import { initChat, chatEvents, stopChatEvents } from './chat';
+import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents } from './chat';
 import { initAppFrameworkInstances } from './app-framework-instances';
-import { initScreenshots, closeCaptureOverlays } from './screenshot';
+import {
+  initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
+  cursorScreenSourceId, openCaptureOverlay
+} from './screenshot';
 import { stopEventStreamPublic } from './debug-console';
 
 function notifyRenderer(channel: string, payload: unknown): void {
@@ -89,6 +92,20 @@ function bootstrap(): void {
   // 聊天工作台：实时消息与连接状态转发渲染层（不轮询）。
   chatEvents.on('message', (msg) => notifyRenderer('chat:message', msg));
   chatEvents.on('status', (s) => notifyRenderer('chat:status', s));
+  // 附件事件：截图完成后把图片插进聊天草稿（P2-4）
+  chatAttachmentEvents.on('attachment', (a) => notifyRenderer('chat:attachment', a));
+
+  // 全局截图快捷键 Ctrl+Alt+S：任何页面都能唤起框选（与上游一致）。
+  {
+    const r = registerCaptureShortcut(() => {
+      showMainWindow();
+      const src = cursorScreenSourceId();
+      const res = openCaptureOverlay(src, 'region');
+      if (!res.ok) emitToast(`截图失败：${res.reason ?? '未知原因'}`, 'error', 4000);
+    });
+    if (r.ok) logInfo('全局截图快捷键已注册：Ctrl+Alt+S');
+    else logWarn(`全局截图快捷键注册失败：${r.reason ?? '未知原因'}`);
+  }
 
   initTray(
     {
@@ -175,6 +192,7 @@ function bootstrap(): void {
     stopChatEvents();
     stopEventStreamPublic(); // P0 调试台的 SSE 订阅也主动收掉
     closeCaptureOverlays(); // P2-2 截图覆盖层窗口
+    unregisterCaptureShortcut(); // 全局快捷键必须注销，否则会残留注册
     shutdownWebUI();
     destroyTray();
     destroyMainWindow();

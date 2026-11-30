@@ -7,6 +7,10 @@
 
 > **定位铁律**：这是底座，不是专用控制台。**不绑定任何 QQ 号，不绑定任何下游产品**。`SnowCat` 只是内置的一个 Profile 预设名称，可编辑、复制、删除；它不是主题，也不是默认账号。
 
+> **许可**：本项目采用 **GPL-3.0**（见 [`LICENSE`](LICENSE)）。
+> 对标对象 [NapCatQQ-Desktop](https://gitcode.com/gh_mirrors/na/NapCatQQ-Desktop) 同样是 GPL-3.0 —— 本项目只参考其**架构与行为约束**，不复制其源码。
+> 下游协议端（NapCatQQ / SnowCat / SnowLuma）采用各自的「Limited Redistribution License」或类似条款，**禁止商用**；本应用只做「把它们的官方成品下载到用户自己的机器」，不把任何协议端产物打进本项目的安装包。
+
 ## 1. 核心概念
 
 | 概念 | 说明 |

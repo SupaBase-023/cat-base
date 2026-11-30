@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SavedScreenshot } from '../../shared/types';
 import { findOverlap, rowSignature, stitchHeight } from '../../shared/capture-stitch';
+import {
+  ANNOTATION_LIMITS,
+  COLORS,
+  TOOLS,
+  WIDTHS,
+  addAnnotation,
+  canRedo,
+  canUndo,
+  clearAnnotations,
+  createAnnotationModel,
+  nextNumberLabel,
+  nextNumberValue,
+  redo,
+  setColor,
+  setTool,
+  setWidth,
+  undo
+} from '../../shared/annotation-model';
+import type { Annotation, AnnotationModel, Tool } from '../../shared/annotation-model';
 
 /**
  * P2-2 截图覆盖层。
@@ -12,18 +31,9 @@ import { findOverlap, rowSignature, stitchHeight } from '../../shared/capture-st
  * 关键约定：
  * - **选区与标注一律用「原始像素」坐标**记录，展示时才乘缩放比 → 截图不会因为缩放而错位
  * - 长截图的每一片都是同一区域，拼接时按行签名自动裁掉重复部分
+ * - 标注模型（8 种工具 + 上限约束 + 撤销/重做）全部在 `src/shared/annotation-model.ts`，
+ *   本文件只负责 UI 与绘制。
  */
-
-type Tool = 'select' | 'rect' | 'arrow' | 'text';
-
-interface Anno {
-  kind: 'rect' | 'arrow' | 'text';
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  text?: string;
-}
 
 interface Rect {
   x: number;
@@ -52,6 +62,144 @@ function signatureOf(canvas: HTMLCanvasElement): Float64Array {
   const { width, height } = canvas;
   const data = ctx.getImageData(0, 0, width, height).data;
   return rowSignature(data, width, height, 4);
+}
+
+/* ============================ 绘制工具 ============================ */
+
+/**
+ * 画一个标注到 2D 上下文。
+ * @param ox 屏幕偏移（输出画布用 -sel.x / -sel.y，预览用 0）
+ * @param scale 原始像素 → 画布坐标的比例（预览用 fit，输出用 1）
+ */
+function drawAnno(
+  ctx: CanvasRenderingContext2D,
+  a: Annotation,
+  ox: number,
+  oy: number,
+  scale: number
+): void {
+  ctx.save();
+  ctx.strokeStyle = a.color;
+  ctx.fillStyle = a.color;
+  ctx.lineWidth = Math.max(1, a.width * scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const sx = (v: number): number => v * scale + ox;
+  const sy = (v: number): number => v * scale + oy;
+
+  if (a.kind === 'rect') {
+    ctx.strokeRect(sx(a.x1), sy(a.y1), (a.x2 - a.x1) * scale, (a.y2 - a.y1) * scale);
+  } else if (a.kind === 'ellipse') {
+    const cx = (sx(a.x1) + sx(a.x2)) / 2;
+    const cy = (sy(a.y1) + sy(a.y2)) / 2;
+    const rx = Math.abs(sx(a.x2) - sx(a.x1)) / 2;
+    const ry = Math.abs(sy(a.y2) - sy(a.y1)) / 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (a.kind === 'arrow') {
+    const x1 = sx(a.x1);
+    const y1 = sy(a.y1);
+    const x2 = sx(a.x2);
+    const y2 = sy(a.y2);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const head = Math.max(10, 18 * scale);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(ang - 0.4), y2 - head * Math.sin(ang - 0.4));
+    ctx.lineTo(x2 - head * Math.cos(ang + 0.4), y2 - head * Math.sin(ang + 0.4));
+    ctx.closePath();
+    ctx.fill();
+  } else if (a.kind === 'pen') {
+    const p = a.points;
+    if (p.length >= 4) {
+      ctx.beginPath();
+      ctx.moveTo(sx(p[0]), sy(p[1]));
+      for (let i = 2; i + 1 < p.length; i += 2) ctx.lineTo(sx(p[i]), sy(p[i + 1]));
+      ctx.stroke();
+    }
+  } else if (a.kind === 'number') {
+    const r = Math.max(9, 12 * scale);
+    const cx = sx(a.x1);
+    const cy = sy(a.y1);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = a.color === '#ffffff' ? '#111111' : '#ffffff';
+    ctx.font = `bold ${Math.max(11, 15 * scale)}px "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(a.label, cx, cy);
+  } else if (a.kind === 'mosaic') {
+    // 马赛克本体由 drawMosaic 处理，这里只画边框提示
+    ctx.setLineDash([4 * scale, 3 * scale]);
+    ctx.strokeRect(sx(a.x1), sy(a.y1), (a.x2 - a.x1) * scale, (a.y2 - a.y1) * scale);
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+/**
+ * 画文字批注（多行）。
+ * @param scale 原始像素 → 画布坐标的比例（输出画布为 1）
+ */
+function drawTextAnno(
+  ctx: CanvasRenderingContext2D,
+  a: { color: string; text: string; x1: number; y1: number },
+  ox: number,
+  oy: number,
+  scale: number
+): void {
+  ctx.save();
+  ctx.fillStyle = a.color;
+  ctx.font = `${Math.max(14, 22 * scale)}px "Microsoft YaHei", sans-serif`;
+  ctx.textBaseline = 'top';
+  const lines = a.text.split(/\r\n|\r|\n/);
+  const lh = Math.max(14, 22 * scale) * 1.35;
+  for (let i = 0; i < lines.length; i += 1) {
+    ctx.fillText(lines[i], a.x1 * scale + ox, a.y1 * scale + oy + i * lh);
+  }
+  ctx.restore();
+}
+
+/**
+ * 画马赛克：把区域按 12px 格子缩到格子数大小再放大画回去 → 像素化效果。
+ */
+function drawMosaic(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  a: { x1: number; y1: number; x2: number; y2: number },
+  ox: number,
+  oy: number,
+  scale: number
+): void {
+  const x = Math.min(a.x1, a.x2);
+  const y = Math.min(a.y1, a.y2);
+  const w = Math.abs(a.x2 - a.x1);
+  const h = Math.abs(a.y2 - a.y1);
+  if (w <= 0 || h <= 0) return;
+  const cell = ANNOTATION_LIMITS.mosaicCellPx;
+  const cols = Math.max(1, Math.ceil(w / cell));
+  const rows = Math.max(1, Math.ceil(h / cell));
+  const off = document.createElement('canvas');
+  off.width = cols;
+  off.height = rows;
+  const octx = off.getContext('2d');
+  if (!octx) return;
+  octx.imageSmoothingEnabled = true;
+  octx.drawImage(source, x, y, w, h, 0, 0, cols, rows);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(
+    off,
+    0, 0, cols, rows,
+    x * scale + ox, y * scale + oy, w * scale, h * scale
+  );
+  ctx.restore();
 }
 
 /* ============================ 工具条 ============================ */
@@ -106,15 +254,21 @@ function CaptureOverlay(): JSX.Element {
   const [ready, setReady] = useState(false);
   const [fit, setFit] = useState(1);
   const [sel, setSel] = useState<Rect | null>(null);
-  const [tool, setTool] = useState<Tool>('select');
-  const [annos, setAnnos] = useState<Anno[]>([]);
-  const [draft, setDraft] = useState<Anno | null>(null);
+  const [model, setModel] = useState<AnnotationModel>(() => createAnnotationModel());
+  const [draft, setDraft] = useState<Annotation | null>(null);
   const [textAt, setTextAt] = useState<{ x: number; y: number } | null>(null);
   const [textVal, setTextVal] = useState('');
   const [status, setStatus] = useState('拖动鼠标框选区域');
   const [slices, setSlices] = useState<HTMLCanvasElement[]>([]);
   const [longMode, setLongMode] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const tool = model.tool;
+  const annos = model.annotations;
+
+  /** 模型镜像（供事件回调读取最新状态，避免在 setState 回调里做副作用）。 */
+  const modelRef = useRef<AnnotationModel>(model);
+  useEffect(() => { modelRef.current = model; }, [model]);
 
   /** 长截图：已拼接的画布（原始像素） */
   const stitchedRef = useRef<HTMLCanvasElement | null>(null);
@@ -186,39 +340,33 @@ function CaptureOverlay(): JSX.Element {
       ctx.strokeRect(s.x + 0.5, s.y + 0.5, s.w, s.h);
     }
 
+    // 马赛克（画在画面内容上，先于矢量标注）
+    for (const a of annos) {
+      if (a.kind === 'mosaic') drawMosaic(ctx, img, a, 0, 0, fit);
+    }
     // 标注（原始像素坐标 → 展示坐标）
-    const drawAnno = (a: Anno): void => {
-      ctx.save();
-      ctx.strokeStyle = '#ff3b30';
-      ctx.fillStyle = '#ff3b30';
-      ctx.lineWidth = Math.max(2, 3 * fit);
-      ctx.font = `${Math.max(14, 22 * fit)}px "Microsoft YaHei", sans-serif`;
-      if (a.kind === 'rect') {
-        ctx.strokeRect(a.x1 * fit, a.y1 * fit, (a.x2 - a.x1) * fit, (a.y2 - a.y1) * fit);
-      } else if (a.kind === 'arrow') {
-        const x1 = a.x1 * fit;
-        const y1 = a.y1 * fit;
-        const x2 = a.x2 * fit;
-        const y2 = a.y2 * fit;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        const ang = Math.atan2(y2 - y1, x2 - x1);
-        const head = Math.max(10, 18 * fit);
-        ctx.beginPath();
-        ctx.moveTo(x2, y2);
-        ctx.lineTo(x2 - head * Math.cos(ang - 0.4), y2 - head * Math.sin(ang - 0.4));
-        ctx.lineTo(x2 - head * Math.cos(ang + 0.4), y2 - head * Math.sin(ang + 0.4));
-        ctx.closePath();
-        ctx.fill();
-      } else if (a.kind === 'text' && a.text) {
-        ctx.fillText(a.text, a.x1 * fit, a.y1 * fit);
+    for (const a of annos) {
+      if (a.kind === 'mosaic') continue;
+      if (a.kind === 'text') {
+        // 文字批注：原始像素 → 展示坐标（a.x1 * fit）
+        ctx.save();
+        ctx.fillStyle = a.color;
+        ctx.font = `${Math.max(14, 22 * fit)}px "Microsoft YaHei", sans-serif`;
+        ctx.textBaseline = 'top';
+        const lines = a.text.split(/\r\n|\r|\n/);
+        const lh = Math.max(14, 22 * fit) * 1.35;
+        for (let i = 0; i < lines.length; i += 1) {
+          ctx.fillText(lines[i], a.x1 * fit, a.y1 * fit + i * lh);
+        }
+        ctx.restore();
+        continue;
       }
-      ctx.restore();
-    };
-    for (const a of annos) drawAnno(a);
-    if (draft) drawAnno(draft);
+      drawAnno(ctx, a, 0, 0, fit);
+    }
+    if (draft) {
+      if (draft.kind === 'mosaic') drawMosaic(ctx, img, draft, 0, 0, fit);
+      drawAnno(ctx, draft, 0, 0, fit);
+    }
   }, [fit, sel, annos, draft]);
 
   useEffect(() => { draw(); }, [draw]);
@@ -231,8 +379,28 @@ function CaptureOverlay(): JSX.Element {
     return { x: (clientX - r.left) / fit, y: (clientY - r.top) / fit };
   }, [fit]);
 
+  /* ---------- 标注提交 ---------- */
+
+  /** 提交一个标注（统一走模型校验，越界会被拒绝并提示）。 */
+  const commit = useCallback((a: Annotation): void => {
+    const res = addAnnotation(modelRef.current, a);
+    if (res.error) {
+      setStatus(res.error);
+      return;
+    }
+    modelRef.current = res.state;
+    setModel(res.state);
+    setStatus(`已添加标注（当前 ${res.state.annotations.length} 个）`);
+  }, []);
+
+  const base = useCallback((): { color: string; width: number } => (
+    { color: model.color, width: model.width }
+  ), [model.color, model.width]);
+
   /* 鼠标交互 */
   const dragging = useRef<{ x: number; y: number } | null>(null);
+  const penPoints = useRef<number[]>([]);
+  const penOverflow = useRef(false);
 
   const onDown = (e: React.MouseEvent): void => {
     if (e.button !== 0) return;
@@ -242,9 +410,28 @@ function CaptureOverlay(): JSX.Element {
       setTextVal('');
       return;
     }
+    if (tool === 'number') {
+      commit({
+        kind: 'number',
+        x1: p.x, y1: p.y, x2: p.x, y2: p.y,
+        label: nextNumberLabel(modelRef.current),
+        value: nextNumberValue(modelRef.current),
+        ...base()
+      });
+      return;
+    }
+    if (tool === 'pen') {
+      penPoints.current = [p.x, p.y];
+      penOverflow.current = false;
+      setDraft({ kind: 'pen', points: [p.x, p.y], ...base() });
+      dragging.current = p;
+      return;
+    }
     dragging.current = p;
     if (tool === 'select') setSel({ x: p.x, y: p.y, w: 0, h: 0 });
-    else setDraft({ kind: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+    else if (tool === 'rect' || tool === 'ellipse' || tool === 'arrow' || tool === 'mosaic') {
+      setDraft({ kind: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, ...base() });
+    }
   };
 
   const onMove = (e: React.MouseEvent): void => {
@@ -258,8 +445,20 @@ function CaptureOverlay(): JSX.Element {
         w: Math.abs(p.x - s.x),
         h: Math.abs(p.y - s.y)
       });
+    } else if (tool === 'pen') {
+      const pts = penPoints.current;
+      const lastX = pts.length >= 2 ? pts[pts.length - 2] : NaN;
+      const lastY = pts.length >= 2 ? pts[pts.length - 1] : NaN;
+      if (pts.length / 2 >= ANNOTATION_LIMITS.maxPointsPerStroke) {
+        penOverflow.current = true;
+        return;
+      }
+      // 采样间隔 1px（原始像素），避免过密
+      if (Number.isFinite(lastX) && Math.hypot(p.x - lastX, p.y - lastY) < 1) return;
+      pts.push(p.x, p.y);
+      setDraft({ kind: 'pen', points: [...pts], ...base() });
     } else if (draft) {
-      setDraft({ ...draft, x2: p.x, y2: p.y });
+      setDraft({ ...draft, x2: p.x, y2: p.y } as Annotation);
     }
   };
 
@@ -274,14 +473,76 @@ function CaptureOverlay(): JSX.Element {
         }
         return null;
       });
-    } else if (draft) {
-      const a = { ...draft };
-      if (Math.abs(a.x2 - a.x1) > 3 || Math.abs(a.y2 - a.y1) > 3) setAnnos((cur) => [...cur, a]);
       setDraft(null);
+      return;
+    }
+    if (tool === 'pen') {
+      const pts = penPoints.current;
+      penPoints.current = [];
+      const overflow = penOverflow.current;
+      penOverflow.current = false;
+      setDraft(null);
+      if (overflow) {
+        setStatus(`单笔点数超过上限（${ANNOTATION_LIMITS.maxPointsPerStroke} 点），该笔未添加`);
+        return;
+      }
+      if (pts.length >= 4) commit({ kind: 'pen', points: pts, ...base() });
+      return;
+    }
+    if (draft) {
+      const a = draft;
+      setDraft(null);
+      if (a.kind === 'pen') return;
+      if (Math.abs(a.x2 - a.x1) > 3 || Math.abs(a.y2 - a.y1) > 3) commit(a);
     }
   };
 
-  /* 生成输出画布：裁剪 + 标注 */
+  /* ---------- 撤销 / 重做 ---------- */
+
+  const doUndo = useCallback((): void => {
+    const res = undo(modelRef.current);
+    if (!res.changed) {
+      setStatus('没有可撤销的操作');
+      return;
+    }
+    modelRef.current = res.state;
+    setModel(res.state);
+    setStatus(`已撤销（剩余 ${res.state.annotations.length} 个标注）`);
+  }, []);
+
+  const doRedo = useCallback((): void => {
+    const res = redo(modelRef.current);
+    if (!res.changed) {
+      setStatus('没有可重做的操作');
+      return;
+    }
+    modelRef.current = res.state;
+    setModel(res.state);
+    setStatus(`已重做（当前 ${res.state.annotations.length} 个标注）`);
+  }, []);
+
+  /* 快捷键：Ctrl+Z / Ctrl+Y（只在覆盖层窗口内拦截，不影响其它窗口） */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) doRedo(); else doUndo();
+      } else if (key === 'y') {
+        e.preventDefault();
+        doRedo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [doUndo, doRedo]);
+
+  /* ---------- 生成输出画布：裁剪 + 标注 ---------- */
+
   const buildOutput = useCallback((): HTMLCanvasElement | null => {
     const img = imgRef.current;
     if (!img) return null;
@@ -294,32 +555,13 @@ function CaptureOverlay(): JSX.Element {
     if (!ctx) return null;
     ctx.drawImage(img, sel.x, sel.y, sel.w, sel.h, 0, 0, c.width, c.height);
     // 标注是原始像素坐标，直接按 1:1 画
-    ctx.strokeStyle = '#ff3b30';
-    ctx.fillStyle = '#ff3b30';
-    ctx.lineWidth = 3;
-    ctx.font = '22px "Microsoft YaHei", sans-serif';
     for (const a of annos) {
-      if (a.kind === 'rect') {
-        ctx.strokeRect(a.x1 - sel.x, a.y1 - sel.y, a.x2 - a.x1, a.y2 - a.y1);
-      } else if (a.kind === 'arrow') {
-        const x1 = a.x1 - sel.x;
-        const y1 = a.y1 - sel.y;
-        const x2 = a.x2 - sel.x;
-        const y2 = a.y2 - sel.y;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        const ang = Math.atan2(y2 - y1, x2 - x1);
-        const head = 18;
-        ctx.beginPath();
-        ctx.moveTo(x2, y2);
-        ctx.lineTo(x2 - head * Math.cos(ang - 0.4), y2 - head * Math.sin(ang - 0.4));
-        ctx.lineTo(x2 - head * Math.cos(ang + 0.4), y2 - head * Math.sin(ang + 0.4));
-        ctx.closePath();
-        ctx.fill();
-      } else if (a.kind === 'text' && a.text) {
-        ctx.fillText(a.text, a.x1 - sel.x, a.y1 - sel.y);
+      if (a.kind === 'mosaic') {
+        drawMosaic(ctx, img, a, -sel.x, -sel.y, 1);
+      } else if (a.kind === 'text') {
+        drawTextAnno(ctx, a, -sel.x, -sel.y, 1);
+      } else {
+        drawAnno(ctx, a, -sel.x, -sel.y, 1);
       }
     }
     return c;
@@ -341,6 +583,25 @@ function CaptureOverlay(): JSX.Element {
       setBusy(false);
     }
   }, [api, buildOutput]);
+
+  /** 第二个出口：存成聊天附件并插进当前会话草稿（P2-4）。 */
+  const sendToChat = useCallback(async (): Promise<void> => {
+    const c = buildOutput();
+    if (!c) { setStatus('还没有可保存的内容'); return; }
+    setBusy(true);
+    try {
+      const dataUrl = c.toDataURL('image/png');
+      const r = await api.chatSaveImageAttachment(dataUrl, mode === 'long' ? 'long' : 'region');
+      if (!r.ok) { setStatus(`加入聊天失败：${r.reason ?? '未知原因'}`); return; }
+      setStatus(`已加入聊天草稿：${r.attachment?.name ?? ''}`);
+      await new Promise((res) => setTimeout(res, 700));
+      await api.screenshotCloseOverlay();
+    } catch (e) {
+      setStatus(`加入聊天失败：${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [api, buildOutput, mode]);
 
   /* 长截图：抓下一段并拼接 */
   const captureSlice = useCallback(async (): Promise<void> => {
@@ -397,8 +658,32 @@ function CaptureOverlay(): JSX.Element {
     return api.onCaptureCommand((p) => {
       if (p.cmd === 'capture-next') void captureSlice();
       else if (p.cmd === 'finish-long') void save('long');
+      else if (p.cmd === 'undo') doUndo();
+      else if (p.cmd === 'redo') doRedo();
+      else if (p.cmd === 'set-tool') {
+        const t = String(p.payload ?? '') as Tool;
+        const res = setTool(modelRef.current, t);
+        if (res.error) { setStatus(res.error); return; }
+        modelRef.current = res.state;
+        setModel(res.state);
+        setStatus(`当前工具：${t}`);
+      } else if (p.cmd === 'set-color') {
+        const c = String(p.payload ?? '');
+        const res = setColor(modelRef.current, c);
+        if (res.error) { setStatus(res.error); return; }
+        modelRef.current = res.state;
+        setModel(res.state);
+        setStatus(`当前颜色：${c}`);
+      } else if (p.cmd === 'set-width') {
+        const w = p.payload as string | number;
+        const res = setWidth(modelRef.current, w);
+        if (res.error) { setStatus(res.error); return; }
+        modelRef.current = res.state;
+        setModel(res.state);
+        setStatus(`当前笔宽：${res.state.width}`);
+      }
     });
-  }, [api, captureSlice, save]);
+  }, [api, captureSlice, save, doUndo, doRedo]);
 
   const startLong = useCallback(async (): Promise<void> => {
     if (!sel) { setStatus('先框选区域'); return; }
@@ -417,12 +702,16 @@ function CaptureOverlay(): JSX.Element {
     void api.screenshotCloseOverlay();
   }, [api]);
 
-  const tools: Array<{ t: Tool; label: string }> = [
-    { t: 'select', label: '框选' },
-    { t: 'rect', label: '矩形' },
-    { t: 'arrow', label: '箭头' },
-    { t: 'text', label: '文字' }
-  ];
+  const resetAll = useCallback((): void => {
+    setSel(null);
+    setLongMode(false);
+    setSlices([]);
+    const had = modelRef.current.annotations.length;
+    const res = clearAnnotations(modelRef.current);
+    modelRef.current = res.state;
+    setModel(res.state);
+    setStatus(had ? '已清空标注（可撤销）' : '已重选区域');
+  }, []);
 
   const label = useMemo(() => (mode === 'long' ? '长截图' : '区域截图'), [mode]);
 
@@ -443,13 +732,15 @@ function CaptureOverlay(): JSX.Element {
         <input
           autoFocus
           value={textVal}
+          maxLength={ANNOTATION_LIMITS.maxTextChars}
           onChange={(e) => setTextVal(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               const p = toImage(textAt.x, textAt.y);
-              if (textVal.trim()) setAnnos((cur) => [...cur, { kind: 'text', x1: p.x, y1: p.y, x2: p.x, y2: p.y, text: textVal }]);
+              const text = textVal.trim();
               setTextAt(null);
               setTextVal('');
+              if (text) commit({ kind: 'text', x1: p.x, y1: p.y, x2: p.x, y2: p.y, text, ...base() });
             } else if (e.key === 'Escape') {
               setTextAt(null);
             }
@@ -462,28 +753,72 @@ function CaptureOverlay(): JSX.Element {
         />
       ) : null}
 
-      <div style={{
+      <div className="capture-toolbar" style={{
         position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)',
         display: 'flex', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 10,
         background: 'rgba(18,20,26,0.95)', border: '1px solid rgba(255,255,255,0.12)'
       }}>
         <strong style={{ fontSize: 13 }}>{label}</strong>
-        {tools.map((x) => (
-          <button
-            key={x.t}
-            className={`btn btn-sm${tool === x.t ? ' btn-primary' : ''}`}
-            onClick={() => setTool(x.t)}
-          >{x.label}</button>
-        ))}
-        <button className="btn btn-sm" onClick={() => { setSel(null); setAnnos([]); setLongMode(false); setSlices([]); }}>重选</button>
+        <div className="capture-tools">
+          {TOOLS.map((x) => (
+            <button
+              key={x.id}
+              title={x.hint}
+              className={`btn btn-sm capture-tool${tool === x.id ? ' btn-primary active' : ''}`}
+              onClick={() => {
+                const res = setTool(modelRef.current, x.id);
+                if (res.error) { setStatus(res.error); return; }
+                modelRef.current = res.state;
+                setModel(res.state);
+              }}
+            >{x.label}</button>
+          ))}
+        </div>
+        <div className="capture-colors">
+          {COLORS.map((c) => (
+            <button
+              key={c.value}
+              title={c.name}
+              className={`capture-swatch${model.color === c.value ? ' active' : ''}`}
+              style={{ background: c.value }}
+              onClick={() => {
+                const res = setColor(modelRef.current, c.value);
+                if (res.error) { setStatus(res.error); return; }
+                modelRef.current = res.state;
+                setModel(res.state);
+              }}
+            />
+          ))}
+        </div>
+        <div className="capture-widths">
+          {WIDTHS.map((w) => (
+            <button
+              key={w.value}
+              title={`笔宽 ${w.name}`}
+              className={`capture-width${model.width === w.value ? ' active' : ''}`}
+              onClick={() => {
+                const res = setWidth(modelRef.current, w.value);
+                if (res.error) { setStatus(res.error); return; }
+                modelRef.current = res.state;
+                setModel(res.state);
+              }}
+            >{w.name}</button>
+          ))}
+        </div>
+        <button className="btn btn-sm" disabled={!canUndo(model)} onClick={doUndo}>撤销</button>
+        <button className="btn btn-sm" disabled={!canRedo(model)} onClick={doRedo}>重做</button>
+        <button className="btn btn-sm" onClick={resetAll}>重选</button>
         {!longMode ? <button className="btn btn-sm" onClick={() => void startLong()}>长截图</button> : null}
         <button className="btn btn-sm" disabled={busy} onClick={() => void save(mode === 'long' ? 'long' : 'region')}>保存</button>
+        <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => void sendToChat()}
+          title="存成聊天附件并插进当前会话的输入框">发到聊天</button>
         <button className="btn btn-sm" onClick={cancel}>取消</button>
       </div>
 
-      <div style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', fontSize: 12, color: '#c7ccd4' }}>
+      <div className="capture-status" style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', fontSize: 12, color: '#c7ccd4' }}>
         {status}
         {sel ? `（选区 ${Math.round(sel.w)}×${Math.round(sel.h)}）` : ''}
+        {`（标注 ${annos.length}/${ANNOTATION_LIMITS.maxAnnotations}）`}
       </div>
     </div>
   );
