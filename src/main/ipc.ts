@@ -17,6 +17,7 @@ import {
 } from './config';
 import { logError, logInfo, logStore, logWarn } from './log-tail';
 import { exportBundleTo, previewImport, applyImport } from './config-transfer';
+import { readAllLocalStorage, writeFrontendPrefs } from './frontend-prefs';
 import { getSnapshot, refreshNow, maskUin } from './status';
 import { performAction } from './process-manager';
 import * as webui from './webui';
@@ -702,15 +703,24 @@ export function registerIpc(): void {
       if (r.canceled || !r.filePath) return { ok: false, reason: '已取消' };
       target = r.filePath;
     }
-    const res = exportBundleTo(target, app.getVersion());
+    const res = await exportBundleTo(target, app.getVersion(), {
+      // P2-15：前端偏好走底座窗口的 localStorage
+      readLocalStorage: readAllLocalStorage
+    });
     if (res.ok) refreshNow();
     return res;
   });
   // 预览：只读，一个字节都不写
-  ipcMain.handle('config:import:preview', (_e, zipPath: string) => previewImport(zipPath));
+  ipcMain.handle('config:import:preview', (_e, zipPath: string) => previewImport(zipPath, {
+    readLocalStorage: readAllLocalStorage
+  }));
   // 执行：先备份再写
-  ipcMain.handle('config:import:apply', (_e, zipPath: string, strategy: 'skip' | 'overwrite' | 'rename') => {
-    const res = applyImport(zipPath, strategy);
+  ipcMain.handle('config:import:apply', async (_e, zipPath: string, strategy: 'skip' | 'overwrite' | 'rename') => {
+    const res = await applyImport(zipPath, strategy, {
+      readLocalStorage: readAllLocalStorage,
+      // P2-15：前端偏好写回底座窗口的 localStorage
+      writeLocalStorage: writeFrontendPrefs
+    });
     if (res.ok) refreshNow();
     return res;
   });

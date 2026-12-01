@@ -1577,9 +1577,9 @@ export type ConfigImportStrategy = 'skip' | 'overwrite' | 'rename';
 /** 一个冲突项。 */
 export interface ConfigConflict {
   /** 冲突类型 */
-  kind: 'same-id' | 'same-uin' | 'same-endpoint' | 'same-root';
+  kind: 'same-id' | 'same-uin' | 'same-endpoint' | 'same-root' | 'same-framework-connection';
   /** 哪一部分 */
-  section: 'bots' | 'remotes' | 'frameworks' | 'endpoints';
+  section: 'bots' | 'remotes' | 'frameworks' | 'endpoints' | 'frameworkConnections';
   /** 本机已有那条的标识 */
   existingId: string;
   /** 包里那条的标识 */
@@ -1611,15 +1611,35 @@ export interface ConfigImportPreview {
   ok: boolean;
   reason?: string;
   manifest?: ConfigBundleManifest;
-  counts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  counts?: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    /** P2-15：框架侧连接配置条数 */
+    frameworkConnections?: number;
+    /** P2-15：前端偏好键数 */
+    frontendPrefs?: number;
+  };
   conflicts: ConfigConflict[];
-  cleanCounts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  cleanCounts?: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    frameworkConnections?: number;
+    frontendPrefs?: number;
+  };
+  /** P2-15：前端偏好的同名不同值键（低风险，只提示） */
+  frontendPrefConflicts?: string[];
 }
 
 export interface ConfigImportResult {
   ok: boolean;
   reason?: string;
-  imported: { bots: number; remotes: number; frameworks: number; endpoints: number };
-  skipped: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  imported: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    frameworkConnections?: number;
+    frontendPrefs?: number;
+  };
+  skipped: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    frameworkConnections?: number;
+    frontendPrefs?: number;
+  };
   notes: string[];
 }

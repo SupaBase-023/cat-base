@@ -14,16 +14,44 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AppFrameworkInstanceRecord, Bot, RemoteProfile } from '../shared/types';
+import type {
+  AppFrameworkInstanceRecord, Bot, OneBotConnection, RemoteProfile
+} from '../shared/types';
 import {
-  applyEndpointsToBot, collectBundle, conflictKey, detectConflicts, packBundle, planImport,
-  unpackBundle, type ConfigBundleData, type ConflictItem, type ExportedEndpoints,
-  type ImportPreview, type ImportResult, type ImportStrategy
+  applyEndpointsToBot, collectBundle, conflictKey, detectConflicts,
+  detectFrameworkConnectionConflicts, detectFrontendPrefsConflicts, packBundle, pickFrontendPrefs,
+  planImport, redactConnection, unpackBundle, type ConfigBundleData, type ConflictItem,
+  type ExportedEndpoints, type ExportedFrameworkConnection, type ImportPreview, type ImportResult,
+  type ImportStrategy
 } from './config-bundle';
 import { getBot, importBots, listBots } from './bots';
 import { importRemotes, listRemotes } from './v3';
-import { importAppFrameworkInstances, listAppFrameworkInstances } from './app-framework-instances';
+import {
+  importAppFrameworkInstances, listAppFrameworkInstances
+} from './app-framework-instances';
+import {
+  appFrameworkSpec, applyConnectionToFramework, readCurrentConnection
+} from './app-frameworks';
 import { logInfo, logWarn } from './log-tail';
+
+/**
+ * 读前端 localStorage 的回调（由主进程注入）。
+ *
+ * 做成注入而不是在这里直接 require electron，有两个原因：
+ *   1. 这个文件保持**零 electron 依赖**，审计脚本能直接 require 做真值测试；
+ *   2. 读写 localStorage 需要窗口就绪，属于「主进程才知道」的事。
+ */
+export type LocalStorageReader = () => Promise<Record<string, string>>;
+/** 写前端 localStorage 的回调（由主进程注入）。 */
+export type LocalStorageWriter = (storage: Record<string, string>) => Promise<void>;
+
+/** 导出 / 导入的可选外部依赖。 */
+export interface TransferOptions {
+  /** 读前端 localStorage（不提供则不导出前端偏好） */
+  readLocalStorage?: LocalStorageReader;
+  /** 写前端 localStorage（不提供则不导入前端偏好） */
+  writeLocalStorage?: LocalStorageWriter;
+}
 
 /** 导出结果。 */
 export interface ExportResult {
@@ -37,10 +65,64 @@ export interface ExportResult {
   bytes?: number;
 }
 
+/**
+ * 收集框架侧连接配置（P2-15）。
+ *
+ * 逐个框架实例读它自己的配置文件（NoneBot2 的 `.env`、AstrBot 的 `data/cmd_config.json`），
+ * 取出「框架怎么连内核」那一半。token 会脱敏。
+ */
+export function collectFrameworkConnections(): {
+  items: ExportedFrameworkConnection[];
+  redacted: string[];
+} {
+  const redacted: string[] = [];
+  const items: ExportedFrameworkConnection[] = [];
+  for (const inst of listAppFrameworkInstances()) {
+    const spec = appFrameworkSpec(inst.framework);
+    if (!spec) continue;
+    let connection: OneBotConnection | undefined;
+    try {
+      connection = readCurrentConnection(spec, inst.root);
+    } catch {
+      connection = undefined;
+    }
+    items.push({
+      instanceId: inst.id,
+      framework: inst.framework,
+      name: inst.name,
+      root: inst.root,
+      connection: connection ? redactConnection(connection, redacted) : undefined,
+      autoWrite: spec.autoWrite,
+      manualHint: spec.autoWrite ? undefined : spec.name
+    });
+  }
+  return { items, redacted };
+}
+
 /** 把配置包写到指定路径。 */
-export function exportBundleTo(destPath: string, appVersion: string): ExportResult {
+export async function exportBundleTo(
+  destPath: string,
+  appVersion: string,
+  opts: TransferOptions = {}
+): Promise<ExportResult> {
   try {
     const { data } = collectBundle(appVersion);
+    // P2-15：框架侧连接配置
+    const fw = collectFrameworkConnections();
+    data.frameworkConnections = fw.items;
+    for (const r of fw.redacted) {
+      if (!data.manifest.redacted.includes(r)) data.manifest.redacted.push(r);
+    }
+    // P2-15：前端偏好（localStorage 白名单）
+    if (opts.readLocalStorage) {
+      try {
+        const all = await opts.readLocalStorage();
+        const picked = pickFrontendPrefs(all);
+        if (Object.keys(picked).length > 0) data.frontend = { storage: picked };
+      } catch (err) {
+        logWarn(`读取前端偏好失败（不影响其余内容）：${(err as Error).message}`);
+      }
+    }
     const buf = packBundle(data);
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     const tmp = `${destPath}.tmp-${process.pid}`;
@@ -48,7 +130,9 @@ export function exportBundleTo(destPath: string, appVersion: string): ExportResu
     fs.renameSync(tmp, destPath);
     logInfo(
       `已导出配置包：${destPath}（Bot ${data.bots.length} / 远端 ${data.remotes.length} / ` +
-      `接入点 ${data.endpoints.length} / 框架 ${data.frameworks.length}）`
+      `接入点 ${data.endpoints.length} / 框架 ${data.frameworks.length} / ` +
+      `框架连接 ${data.frameworkConnections?.length ?? 0} / ` +
+      `前端偏好 ${Object.keys(data.frontend?.storage ?? {}).length}）`
     );
     return { ok: true, exportPath: destPath, manifest: data.manifest, bytes: buf.length };
   } catch (err) {
@@ -72,7 +156,7 @@ function localSnapshot(): {
  *
  * 解析失败、包版本不对、条目名不安全 —— 都在这里拦住，一个字节都不写。
  */
-export function previewImport(zipPath: string): ImportPreview {
+export async function previewImport(zipPath: string, opts: TransferOptions = {}): Promise<ImportPreview> {
   let data: ConfigBundleData;
   try {
     const buf = fs.readFileSync(zipPath);
@@ -82,10 +166,42 @@ export function previewImport(zipPath: string): ImportPreview {
   }
   const local = localSnapshot();
   const conflicts = detectConflicts(data, local);
+
+  // P2-15：框架连接配置的冲突
+  const fwConflicts = detectFrameworkConnectionConflicts(
+    data.frameworkConnections ?? [],
+    local.frameworks.map((f) => ({ id: f.id, framework: f.framework, root: f.root }))
+  );
+  for (const c of fwConflicts) {
+    conflicts.push({
+      kind: 'same-framework-connection',
+      section: 'frameworkConnections',
+      existingId: c.existingId,
+      incomingId: c.incomingId,
+      detail: c.detail
+    });
+  }
+
   const conflictBotIds = new Set(conflicts.filter((c) => c.section === 'bots').map((c) => c.incomingId));
   const conflictRemoteIds = new Set(conflicts.filter((c) => c.section === 'remotes').map((c) => c.incomingId));
   const conflictFwIds = new Set(conflicts.filter((c) => c.section === 'frameworks').map((c) => c.incomingId));
   const conflictEpIds = new Set(conflicts.filter((c) => c.section === 'endpoints').map((c) => c.incomingId));
+  const conflictFwConnIds = new Set(
+    conflicts.filter((c) => c.section === 'frameworkConnections').map((c) => c.incomingId)
+  );
+
+  // P2-15：前端偏好的同名不同值（只提示，不阻止 —— 改坏了也只是界面状态）
+  let frontendPrefConflicts: string[] = [];
+  if (data.frontend && opts.readLocalStorage) {
+    try {
+      frontendPrefConflicts = detectFrontendPrefsConflicts(data.frontend.storage, await opts.readLocalStorage());
+    } catch {
+      frontendPrefConflicts = [];
+    }
+  }
+
+  const frontendCount = Object.keys(data.frontend?.storage ?? {}).length;
+  const fwConnCount = data.frameworkConnections?.length ?? 0;
 
   return {
     ok: true,
@@ -94,15 +210,20 @@ export function previewImport(zipPath: string): ImportPreview {
       bots: data.bots.length,
       remotes: data.remotes.length,
       frameworks: data.frameworks.length,
-      endpoints: data.endpoints.length
+      endpoints: data.endpoints.length,
+      frameworkConnections: fwConnCount,
+      frontendPrefs: frontendCount
     },
     conflicts,
     cleanCounts: {
       bots: data.bots.length - conflictBotIds.size,
       remotes: data.remotes.length - conflictRemoteIds.size,
       frameworks: data.frameworks.length - conflictFwIds.size,
-      endpoints: data.endpoints.length - conflictEpIds.size
-    }
+      endpoints: data.endpoints.length - conflictEpIds.size,
+      frameworkConnections: fwConnCount - conflictFwConnIds.size,
+      frontendPrefs: frontendCount - frontendPrefConflicts.length
+    },
+    frontendPrefConflicts
   };
 }
 
@@ -112,7 +233,11 @@ export function previewImport(zipPath: string): ImportPreview {
  * 顺序：先备份本机的三个 JSON，再写。
  * 接入点**最后**写 —— 因为它依赖 Bot 已经导入（要按 botId 找到 runtimeRoot）。
  */
-export function applyImport(zipPath: string, strategy: ImportStrategy): ImportResult {
+export async function applyImport(
+  zipPath: string,
+  strategy: ImportStrategy,
+  opts: TransferOptions = {}
+): Promise<ImportResult> {
   let data: ConfigBundleData;
   try {
     data = unpackBundle(fs.readFileSync(zipPath));
@@ -128,6 +253,19 @@ export function applyImport(zipPath: string, strategy: ImportStrategy): ImportRe
 
   const local = localSnapshot();
   const conflicts = detectConflicts(data, local);
+  // P2-15：框架连接配置的冲突也进同一套策略
+  for (const c of detectFrameworkConnectionConflicts(
+    data.frameworkConnections ?? [],
+    local.frameworks.map((f) => ({ id: f.id, framework: f.framework, root: f.root }))
+  )) {
+    conflicts.push({
+      kind: 'same-framework-connection',
+      section: 'frameworkConnections',
+      existingId: c.existingId,
+      incomingId: c.incomingId,
+      detail: c.detail
+    });
+  }
   const plan = planImport(conflicts, strategy);
   const notes: string[] = [];
 
@@ -218,15 +356,100 @@ export function applyImport(zipPath: string, strategy: ImportStrategy): ImportRe
     }
   }
 
+  /* -------- 6. P2-15：框架侧连接配置 -------- */
+  let fwConnImported = 0;
+  let fwConnSkipped = 0;
+  for (const fc of data.frameworkConnections ?? []) {
+    if (plan.skip.has(`frameworkConnections:${fc.instanceId}`)) {
+      fwConnSkipped += 1;
+      notes.push(`跳过框架「${fc.name}」的连接配置：${conflictDetail(conflicts, fc.instanceId)}`);
+      continue;
+    }
+    if (!fc.connection) {
+      fwConnSkipped += 1;
+      notes.push(`跳过框架「${fc.name}」的连接配置：包里没有它的连接信息`);
+      continue;
+    }
+    // 找到本机对应的框架实例（优先按 id，其次按 framework + root）
+    const inst = listAppFrameworkInstances().find((x) => x.id === fc.instanceId)
+      ?? listAppFrameworkInstances().find(
+        (x) => x.framework === fc.framework && x.root.toLowerCase() === fc.root.toLowerCase()
+      );
+    if (!inst) {
+      fwConnSkipped += 1;
+      notes.push(`跳过框架「${fc.name}」的连接配置：本机没有对应的框架实例（项目目录 ${fc.root}）`);
+      continue;
+    }
+    if (!fc.autoWrite) {
+      fwConnSkipped += 1;
+      notes.push(`框架「${fc.name}」的连接配置不能自动改写（${fc.manualHint ?? '该框架'}），请手工填：${fc.connection.url ?? `${fc.connection.host ?? ''}:${fc.connection.port ?? ''}`}`);
+      continue;
+    }
+    const res = applyConnectionToFramework(
+      {
+        id: inst.id,
+        framework: inst.framework,
+        name: inst.name,
+        root: inst.root,
+        matched: [],
+        configExists: true,
+        writable: true
+      },
+      fc.connection
+    );
+    if (res.ok) {
+      fwConnImported += 1;
+      notes.push(`已写入框架「${inst.name}」的连接配置：${res.detail ?? res.file ?? ''}`);
+    } else {
+      fwConnSkipped += 1;
+      notes.push(`写入框架「${inst.name}」的连接配置失败：${res.reason ?? '未知原因'}`);
+    }
+  }
+
+  /* -------- 7. P2-15：前端偏好（localStorage） -------- */
+  let prefsImported = 0;
+  let prefsSkipped = 0;
+  const prefStorage = data.frontend?.storage ?? {};
+  if (Object.keys(prefStorage).length > 0) {
+    if (!opts.writeLocalStorage) {
+      prefsSkipped = Object.keys(prefStorage).length;
+      notes.push('跳过前端偏好：本次没有可用的窗口通道（localStorage 写不进去）');
+    } else {
+      try {
+        await opts.writeLocalStorage(prefStorage);
+        prefsImported = Object.keys(prefStorage).length;
+        notes.push(`已恢复前端偏好 ${prefsImported} 项（${Object.keys(prefStorage).join('、')}）`);
+      } catch (err) {
+        prefsSkipped = Object.keys(prefStorage).length;
+        notes.push(`写入前端偏好失败：${(err as Error).message}`);
+      }
+    }
+  }
+
   const result: ImportResult = {
     ok: true,
-    imported: { bots: botRes.imported, remotes: remoteRes.imported, frameworks: fwRes.imported, endpoints: epImported },
-    skipped: { bots: botRes.skipped, remotes: remoteRes.skipped, frameworks: fwRes.skipped, endpoints: epSkipped },
+    imported: {
+      bots: botRes.imported,
+      remotes: remoteRes.imported,
+      frameworks: fwRes.imported,
+      endpoints: epImported,
+      frameworkConnections: fwConnImported,
+      frontendPrefs: prefsImported
+    },
+    skipped: {
+      bots: botRes.skipped,
+      remotes: remoteRes.skipped,
+      frameworks: fwRes.skipped,
+      endpoints: epSkipped,
+      frameworkConnections: fwConnSkipped,
+      frontendPrefs: prefsSkipped
+    },
     notes
   };
   logInfo(
     `已导入配置包：Bot ${result.imported.bots} / 远端 ${result.imported.remotes} / ` +
-    `框架 ${result.imported.frameworks} / 接入点 ${result.imported.endpoints}`
+    `框架 ${result.imported.frameworks} / 接入点 ${result.imported.endpoints} / ` +
+    `框架连接 ${result.imported.frameworkConnections} / 前端偏好 ${result.imported.frontendPrefs}`
   );
   return result;
 }

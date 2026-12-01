@@ -26,7 +26,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AppFrameworkInstanceRecord, Bot, RemoteProfile } from '../shared/types';
+import type {
+  AppFrameworkId, AppFrameworkInstanceRecord, Bot, OneBotConnection, RemoteProfile
+} from '../shared/types';
 import { listBots } from './bots';
 import { listRemotes } from './v3';
 import { listAppFrameworkInstances } from './app-framework-instances';
@@ -72,6 +74,43 @@ export interface ExportedEndpoints {
   network: Record<string, unknown>;
 }
 
+/**
+ * P2-15：前端偏好（底座前端的 localStorage 键值对）。
+ *
+ * 【为什么用白名单而不是全量导出】
+ *   localStorage 里可能混着别的东西 —— 比如 WebUI 的访问凭据
+ *   （`settings.credentialKey` 指定的键名）。凭据不能进 ZIP。
+ *   所以只导出底座自己写的键（`nb.` 前缀），将来新增偏好自动被覆盖，
+ *   不用改代码；而任何不是 `nb.` 开头的键一律不进包。
+ */
+export interface ExportedFrontendPrefs {
+  /** 键值对（值都是字符串） */
+  storage: Record<string, string>;
+}
+
+/**
+ * P2-15：框架侧连接配置。
+ *
+ * 「框架侧」= 框架项目自己的配置文件（NoneBot2 的 `.env`、AstrBot 的 `data/cmd_config.json`），
+ * 也就是「框架怎么连内核」的那一半 —— 之前一键对接只写本机，没进配置包。
+ */
+export interface ExportedFrameworkConnection {
+  /** 对应的框架实例 id */
+  instanceId: string;
+  /** 框架类型 */
+  framework: AppFrameworkId;
+  /** 实例名 */
+  name: string;
+  /** 框架项目根目录 */
+  root: string;
+  /** 连接配置（token 已脱敏） */
+  connection?: OneBotConnection;
+  /** 该框架能否自动改写配置（false = 只给手工填写说明） */
+  autoWrite: boolean;
+  /** 不能自动改写时，给用户看的手工填写说明 */
+  manualHint?: string;
+}
+
 /** 一个完整的配置包（解析后）。 */
 export interface ConfigBundleData {
   manifest: BundleManifest;
@@ -79,6 +118,10 @@ export interface ConfigBundleData {
   remotes: RemoteProfile[];
   frameworks: AppFrameworkInstanceRecord[];
   endpoints: ExportedEndpoints[];
+  /** P2-15：前端偏好（localStorage 白名单键值对） */
+  frontend?: ExportedFrontendPrefs;
+  /** P2-15：框架侧连接配置 */
+  frameworkConnections?: ExportedFrameworkConnection[];
 }
 
 /* --------------------------- 纯逻辑（可审计） --------------------------- */
@@ -118,6 +161,121 @@ export function exportBot(bot: Bot, redacted: string[]): Bot {
   return copy;
 }
 
+/* ------------------- P2-15：前端偏好与框架连接（纯逻辑） ------------------- */
+
+/** 底座自己写的 localStorage 键的前缀。只有带这个前缀的键才会进包。 */
+export const FRONTEND_PREFS_PREFIX = 'nb.';
+
+/**
+ * 某个 localStorage 键是不是「绝不能进包」的凭据类键。
+ *
+ * 底座目前只写 `nb.*` 的偏好，但用户在设置里配了 `credentialKey` 的话，
+ * WebUI 的访问凭据会用那个键名写进 localStorage —— 那必须排除。
+ * 所以这里既看前缀，也显式挡掉凭据类关键字。
+ */
+export function isCredentialStorageKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return /token|credential|secret|password|passphrase|auth/.test(k);
+}
+
+/**
+ * 从完整的 localStorage 里挑出可以导出的偏好（纯函数）。
+ *
+ * 规则：键以 `nb.` 开头、且键名不含凭据类关键字、值是字符串。
+ */
+export function pickFrontendPrefs(all: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!all || typeof all !== 'object') return out;
+  for (const [k, v] of Object.entries(all)) {
+    if (!k.startsWith(FRONTEND_PREFS_PREFIX)) continue;
+    if (isCredentialStorageKey(k)) continue;
+    if (typeof v !== 'string') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * 框架连接配置的脱敏（token 是 OneBot access token，不能进包）。
+ */
+export function redactConnection(conn: OneBotConnection, redacted: string[]): OneBotConnection {
+  const out = redactSecrets({ ...conn }, 'connection', redacted);
+  // url 里可能带 access_token 查询参数
+  if (typeof out.url === 'string' && /access_token=/i.test(out.url)) {
+    out.url = out.url.replace(/([?&]access_token=)[^&]*/i, '$1***');
+    redacted.push('connection.url.access_token');
+  }
+  return out;
+}
+
+/** 框架连接冲突的类型。 */
+export type FrameworkConflictKind = 'same-instance' | 'same-root';
+
+export interface FrameworkConnectionConflict {
+  kind: FrameworkConflictKind;
+  /** 包里那条的实例 id */
+  incomingId: string;
+  /** 本机已有的实例 id */
+  existingId: string;
+  detail: string;
+}
+
+/**
+ * 检测框架连接配置的冲突（纯函数）。
+ *
+ * 判据：
+ * - 同实例 id → 同一份记录
+ * - 同 framework + 同 root → 同一个框架项目的另一条记录
+ */
+export function detectFrameworkConnectionConflicts(
+  incoming: ExportedFrameworkConnection[],
+  local: Array<{ id: string; framework: AppFrameworkId; root: string }>
+): FrameworkConnectionConflict[] {
+  const out: FrameworkConnectionConflict[] = [];
+  for (const c of incoming) {
+    const byId = local.find((x) => x.id === c.instanceId);
+    if (byId) {
+      out.push({
+        kind: 'same-instance',
+        incomingId: c.instanceId,
+        existingId: byId.id,
+        detail: `框架实例「${c.name}」的连接配置与本机已有实例重复`
+      });
+      continue;
+    }
+    const byRoot = local.find(
+      (x) => x.framework === c.framework && x.root.toLowerCase() === c.root.toLowerCase()
+    );
+    if (byRoot) {
+      out.push({
+        kind: 'same-root',
+        incomingId: c.instanceId,
+        existingId: byRoot.id,
+        detail: `框架实例「${c.name}」的项目目录与本机已有实例相同（${c.root}）`
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 前端偏好的冲突（纯函数）：同名键但值不同。
+ *
+ * 前端偏好是低风险的（改坏了也只是界面状态），所以只提示不阻止。
+ */
+export function detectFrontendPrefsConflicts(
+  incoming: Record<string, string> | undefined,
+  local: Record<string, string> | undefined
+): string[] {
+  const out: string[] = [];
+  if (!incoming) return out;
+  for (const [k, v] of Object.entries(incoming)) {
+    const cur = local?.[k];
+    if (cur !== undefined && cur !== v) out.push(k);
+  }
+  return out;
+}
+
 /**
  * 冲突类型。
  *
@@ -132,12 +290,14 @@ export type ConflictKind =
   /** 远端 host:port:username 相同 */
   | 'same-endpoint'
   /** 框架实例根目录相同 */
-  | 'same-root';
+  | 'same-root'
+  /** P2-15：框架连接配置重复 */
+  | 'same-framework-connection';
 
 export interface ConflictItem {
   kind: ConflictKind;
   /** 冲突的是哪一部分 */
-  section: 'bots' | 'remotes' | 'frameworks' | 'endpoints';
+  section: 'bots' | 'remotes' | 'frameworks' | 'endpoints' | 'frameworkConnections';
   /** 本机已有的那条的标识 */
   existingId: string;
   /** 包里那条的标识 */
@@ -221,20 +381,44 @@ export interface ImportPreview {
   /** 包里的清单 */
   manifest?: BundleManifest;
   /** 各部分条数 */
-  counts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  counts?: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    /** P2-15：框架连接配置条数 */
+    frameworkConnections?: number;
+    /** P2-15：前端偏好键数 */
+    frontendPrefs?: number;
+  };
   /** 冲突清单 */
   conflicts: ConflictItem[];
   /** 无冲突项的条数 */
-  cleanCounts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  cleanCounts?: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    frameworkConnections?: number;
+    frontendPrefs?: number;
+  };
+  /** P2-15：前端偏好的同名不同值键（低风险，只提示） */
+  frontendPrefConflicts?: string[];
 }
 
 export interface ImportResult {
   ok: boolean;
   reason?: string;
   /** 实际写入了多少条 */
-  imported: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  imported: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    /** P2-15 */
+    frameworkConnections?: number;
+    /** P2-15 */
+    frontendPrefs?: number;
+  };
   /** 跳过了多少条（冲突或策略为 skip） */
-  skipped: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  skipped: {
+    bots: number; remotes: number; frameworks: number; endpoints: number;
+    /** P2-15 */
+    frameworkConnections?: number;
+    /** P2-15 */
+    frontendPrefs?: number;
+  };
   /** 逐条说明（给人看的） */
   notes: string[];
 }
@@ -301,6 +485,9 @@ export function packBundle(data: ConfigBundleData): Buffer {
   push('remotes.json', data.remotes);
   push('frameworks.json', data.frameworks);
   push('endpoints.json', data.endpoints);
+  // P2-15：前端偏好与框架连接配置
+  if (data.frontend) push('frontend-prefs.json', data.frontend);
+  if (data.frameworkConnections) push('framework-connections.json', data.frameworkConnections);
   return buildZip(entries);
 }
 
@@ -334,7 +521,14 @@ export function unpackBundle(buf: Buffer): ConfigBundleData {
     bots: readJson<Bot[]>('bots.json', []),
     remotes: readJson<RemoteProfile[]>('remotes.json', []),
     frameworks: readJson<AppFrameworkInstanceRecord[]>('frameworks.json', []),
-    endpoints: readJson<ExportedEndpoints[]>('endpoints.json', [])
+    endpoints: readJson<ExportedEndpoints[]>('endpoints.json', []),
+    // P2-15：这两项是可选的（旧包没有）
+    frontend: map.has('frontend-prefs.json')
+      ? readJson<ExportedFrontendPrefs>('frontend-prefs.json', { storage: {} })
+      : undefined,
+    frameworkConnections: map.has('framework-connections.json')
+      ? readJson<ExportedFrameworkConnection[]>('framework-connections.json', [])
+      : undefined
   };
 }
 

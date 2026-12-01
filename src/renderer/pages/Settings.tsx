@@ -498,8 +498,7 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
                   {bundleExport.manifest.counts.endpoints} · 框架 {bundleExport.manifest.counts.frameworks}
                 </span>
               </Row>
-            ) : null}
-            {bundleExport?.manifest?.redacted?.length ? (
+            ) : null}            {bundleExport?.manifest?.redacted?.length ? (
               <Row name="已清空的机密" hint="这些字段没有写进包里（导入后需要自己重新设置）">
                 <span className="tiny faint mono">{bundleExport.manifest.redacted.join('、')}</span>
               </Row>
@@ -511,6 +510,7 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
               title="导入预览"
               desc={bundlePreview.ok
                 ? `包里有 Bot ${bundlePreview.counts?.bots ?? 0} / 远端 ${bundlePreview.counts?.remotes ?? 0} / 接入点 ${bundlePreview.counts?.endpoints ?? 0} / 框架 ${bundlePreview.counts?.frameworks ?? 0}`
+                  + ` / 框架连接 ${bundlePreview.counts?.frameworkConnections ?? 0} / 前端偏好 ${bundlePreview.counts?.frontendPrefs ?? 0}`
                 : '这个文件读不出配置内容'}
             >
               {bundlePreview.conflicts.length > 0 ? (
@@ -539,6 +539,13 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
               ) : (
                 <Row name="冲突"><span className="chip chip-ok">无冲突</span></Row>
               )}
+              {/* P2-15：前端偏好是低风险冲突（改坏了也只是界面状态），只提示不阻止 */}
+              {bundlePreview.frontendPrefConflicts && bundlePreview.frontendPrefConflicts.length > 0 ? (
+                <div className="tiny faint" style={{ padding: '4px 0 10px' }}>
+                  前端偏好有 {bundlePreview.frontendPrefConflicts.length} 项与本机不同
+                  （{bundlePreview.frontendPrefConflicts.join('、')}），导入时会按上面选的方式处理。
+                </div>
+              ) : null}
               <Row name="执行">
                 <button
                   className="btn btn-sm btn-primary"
@@ -551,7 +558,11 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
                         setBundleResult(r);
                         if (r.ok) {
                           const imp = r.imported;
-                          onToast(`已导入：Bot ${imp.bots} / 远端 ${imp.remotes} / 框架 ${imp.frameworks} / 接入点 ${imp.endpoints}`, 'ok');
+                          onToast(
+                            `已导入：Bot ${imp.bots} / 远端 ${imp.remotes} / 框架 ${imp.frameworks} / 接入点 ${imp.endpoints}`
+                            + ` / 框架连接 ${imp.frameworkConnections ?? 0} / 前端偏好 ${imp.frontendPrefs ?? 0}`,
+                            'ok'
+                          );
                         } else {
                           onToast(r.reason ?? '导入失败', 'err');
                         }
