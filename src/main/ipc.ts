@@ -386,7 +386,10 @@ export function registerIpc(): void {
       debounce: input.debounce,
       notifyRecovered: input.notifyRecovered,
       webhook: input.webhook,
-      secret: input.secretKey
+      secret: input.secretKey,
+      // P2-13：账号态探活（webuiPort > 0 才启用；token 由脚本从运行时目录读，不经本进程）
+      webuiPort: input.webuiPort,
+      webuiRuntime: input.webuiRuntime
     });
     return r;
   });

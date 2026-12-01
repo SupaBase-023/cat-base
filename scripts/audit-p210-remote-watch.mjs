@@ -157,7 +157,10 @@ console.log('\n[D] 契约一致性与安全约束');
   check('D11 卸载会删远端文件',
     watchSrc.includes('nb-watch.conf') && watchSrc.includes('rm -f'), '卸载没删文件');
   check('D12 脚本不监听任何端口',
-    !/nc -l|serve|python -m http/.test(watchSrc), 'watch 不该监听端口');
+    // 收紧匹配：只抓真正的「起个服务监听」写法。
+    // 原正则里的裸 "serve" 会误伤注释里提到的上游函数名 observe_layers_prefer。
+    !/(^|[\s'"])nc\s+-l\b|\bserve\s+[0-9]|python\s+-m\s+http\.server/.test(watchSrc),
+    'watch 不该监听端口');
   check('D13 心跳只对密钥认证的档案生效',
     indexSrc.includes("authMethod !== 'key'"), '心跳未限制认证方式');
 }

@@ -701,7 +701,15 @@ export interface ShellApi {
   /** 安装远端监控组件（上传脚本 + 配置 + 启动）。 */
   remoteWatchInstall(input: RemoteWatchInstallInput): Promise<{ ok: boolean; reason?: string; dir?: string }>;
   /** 查询监控状态（进程是否在跑 / 上次判定 / 上次通知时间）。 */
-  remoteWatchStatus(profileId: string): Promise<{ ok: boolean; reason?: string; state?: 'UP' | 'DOWN' | 'UNKNOWN'; running?: boolean; lastNotify?: number }>;
+  remoteWatchStatus(profileId: string): Promise<{
+    ok: boolean;
+    reason?: string;
+    state?: 'UP' | 'DOWN' | 'UNKNOWN';
+    /** P2-13：账号态（QQ 是不是真的还在线） */
+    login?: WatchLoginState;
+    running?: boolean;
+    lastNotify?: number;
+  }>;
   /** 读取监控日志。 */
   remoteWatchLogs(profileId: string, lines?: number): Promise<{ ok: boolean; text: string; reason?: string }>;
   /** 停止监控（保留文件）。 */
@@ -1246,7 +1254,19 @@ export interface RemoteWatchRecord {
   /** 探测目标（容器名 / 匹配串 / 端口） */
   target: string;
   installedAt: number;
+  /** P2-13：是否启用了 WebUI 账号态探活 */
+  webui?: boolean;
+  /** P2-13：WebUI 端口 */
+  webuiPort?: number;
 }
+
+/**
+ * P2-13：账号态（QQ 是不是真的还在线）。
+ *
+ * 独立于进程态：进程活着 ≠ QQ 在线。QQ 被踢下线时进程照样活着，
+ * 只看端口/进程会漏报最常见的那类故障。
+ */
+export type WatchLoginState = 'LOGGED_IN' | 'LOGGED_OUT' | 'UNKNOWN';
 
 /** 安装远端监控的输入。 */
 export interface RemoteWatchInstallInput {
@@ -1271,6 +1291,10 @@ export interface RemoteWatchInstallInput {
   webhook?: string;
   /** Webhook Bearer 密钥 */
   secretKey?: string;
+  /** P2-13：WebUI 端口（> 0 启用账号态探活）。 */
+  webuiPort?: number;
+  /** P2-13：运行时目录（脚本从 <dir>/config/webui.json 读 token）。 */
+  webuiRuntime?: string;
 }
 
 /* ---------------------------- 远端运行时控制 ---------------------------- */

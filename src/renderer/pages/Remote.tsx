@@ -188,6 +188,8 @@ function WatchModal({ req, onClose, onToast }: {
   const [webhook, setWebhook] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [interval, setIntervalSec] = useState('15');
+  const [webuiPort, setWebuiPort] = useState('');
+  const [webuiRuntime, setWebuiRuntime] = useState('');
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<RemoteSecret | null>(null);
 
@@ -203,7 +205,10 @@ function WatchModal({ req, onClose, onToast }: {
         ...(check === 'port' ? { port: Number(target) || 3000 } : {}),
         interval: Number(interval) || 15,
         webhook: webhook.trim() || undefined,
-        secretKey: secretKey.trim() || undefined
+        secretKey: secretKey.trim() || undefined,
+        // P2-13：账号态探活（WebUI 端口填了才启用）
+        ...(Number(webuiPort) > 0 ? { webuiPort: Number(webuiPort) } : {}),
+        ...(webuiRuntime.trim() ? { webuiRuntime: webuiRuntime.trim() } : {})
       });
       if (!r.ok) { onToast(r.reason ?? '安装失败', 'err'); return; }
       onToast(`远端监控已安装：${r.dir}`, 'ok');
@@ -252,6 +257,19 @@ function WatchModal({ req, onClose, onToast }: {
         <div className="field">
           <span className="field-label">探测间隔（秒）</span>
           <input className="input mono" value={interval} onChange={(e) => setIntervalSec(e.target.value)} disabled={busy} style={{ width: 90 }} />
+        </div>
+        <div className="field">
+          <span className="field-label">WebUI 账号态探活（可选）</span>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <input className="input mono" value={webuiPort} onChange={(e) => setWebuiPort(e.target.value)}
+              disabled={busy} placeholder="6099" style={{ width: 90 }} />
+            <input className="input mono grow" value={webuiRuntime} onChange={(e) => setWebuiRuntime(e.target.value)}
+              disabled={busy} placeholder="运行时目录（脚本从这里读 config/webui.json 拿 token）" />
+          </div>
+          <span className="field-hint">
+            进程活着 ≠ QQ 在线。填了 WebUI 端口就会额外探账号登录态：QQ 被踢下线时
+            进程照样活着，只有账号态能发现。留空则只看端口/进程/容器。
+          </span>
         </div>
         <div className="field">
           <span className="field-label">Webhook（留空则只记录日志，不投递）</span>
@@ -503,7 +521,12 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
   /** P2-10：远端常驻监控 */
   const [watchTarget, setWatchTarget] = useState<RemoteProfile | null>(null);
   const [watchRecords, setWatchRecords] = useState<RemoteWatchRecord[]>([]);
-  const [watchStatus, setWatchStatus] = useState<Record<string, { ok: boolean; reason?: string; state?: string; running?: boolean }>>({});
+  const [watchStatus, setWatchStatus] = useState<Record<string, {
+    ok: boolean; reason?: string; state?: string;
+    /** P2-13：账号态 */
+    login?: 'LOGGED_IN' | 'LOGGED_OUT' | 'UNKNOWN';
+    running?: boolean;
+  }>>({});
   /** 远端能力自检（A4）：本机能不能用远端功能、为什么不能用，开页就说清楚 */
   const [cap, setCap] = useState<{ ok: boolean; detail: string; reason?: string } | null>(null);
   /** 本次运行期间记住密码：只在内存里，关掉应用就没了 */
@@ -813,6 +836,17 @@ export function RemotePage({ remotes, onToast }: Props): JSX.Element {
                           : watchStatus[r.id]?.state === 'DOWN' ? '监控中 · 目标已掉线'
                             : watchStatus[r.id]?.running ? '监控中' : '监控已安装'}
                       </Chip>
+                      {/* P2-13：账号态单独一个芯片 —— 进程活着不等于 QQ 在线 */}
+                      {watchRecords.find((w) => w.profileId === r.id)?.webui ? (
+                        <Chip kind={
+                          watchStatus[r.id]?.login === 'LOGGED_IN' ? 'ok'
+                            : watchStatus[r.id]?.login === 'LOGGED_OUT' ? 'danger' : 'plain'
+                        }>
+                          {watchStatus[r.id]?.login === 'LOGGED_IN' ? '账号在线'
+                            : watchStatus[r.id]?.login === 'LOGGED_OUT' ? '账号已掉线'
+                              : '账号态未知'}
+                        </Chip>
+                      ) : null}
                       <span className="tiny mono faint">
                         {watchRecords.find((w) => w.profileId === r.id)?.dir}
                       </span>
