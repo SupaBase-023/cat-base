@@ -42,6 +42,10 @@ export interface BotStatusRow {
   error?: string;
   /** 远端专属：部署方式 */
   mode?: 'native' | 'docker';
+  /** P2-14：远端专属：对应的 SSH 档案 id（操作入口用它发起启停） */
+  profileId?: string;
+  /** P2-14：远端专属：部署目录（操作入口用它定位目标） */
+  dir?: string;
 }
 
 /** 远端状态过期阈值。与 main/remote-status.ts 的 REMOTE_STALE_MS 保持一致。 */
@@ -143,7 +147,10 @@ export function buildBotStatusRows(
       ageMs,
       stale,
       error: rb.error,
-      mode: rb.mode
+      mode: rb.mode,
+      // P2-14：带上操作入口需要的两个标识（启停要用）
+      profileId: rb.profileId,
+      dir: rb.dir
     });
   }
 

@@ -265,7 +265,9 @@ async function statusWith(client: Parameters<typeof execRemote>[0], dir: string)
 async function runStart(client: Parameters<typeof execRemote>[0], dir: string): Promise<{ ok: boolean; reason?: string; pid?: number }> {
   const r = await execRemote(
     client,
-    `test -x ${shellQuote(`${dir}/start.sh`)} || { echo NO_SCRIPT; exit 0; }; bash ${shellQuote(`${dir}/start.sh`)}; echo "EXIT=$?"`,
+    // `< /dev/null`：start.sh 通常会 `nohup ... &` 起后台进程，继承了 stdin 会让 SSH
+    // 通道迟迟不关闭（表现为启停操作卡到超时）。关掉 stdin 是零成本的防御。
+    `test -x ${shellQuote(`${dir}/start.sh`)} || { echo NO_SCRIPT; exit 0; }; bash ${shellQuote(`${dir}/start.sh`)} < /dev/null; echo "EXIT=$?"`,
     60_000
   );
   const out = r.stdout;

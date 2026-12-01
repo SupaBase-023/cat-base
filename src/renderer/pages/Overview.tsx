@@ -1,7 +1,9 @@
-import type { ComponentInfo, MetricsPoint, StatusSnapshot, V3Snapshot } from '../../shared/types';
+import { useState } from 'react';
+import type { ComponentInfo, MetricsPoint, RemoteSecret, StatusSnapshot, V3Snapshot } from '../../shared/types';
 import type { Route } from '../App';
-import { AreaChart, Card, Chip, Dot, Icon, Mascot, fmtTime } from '../ui';
+import { AreaChart, Card, Chip, Dot, Icon, Mascot, Modal, fmtTime } from '../ui';
 import { buildBotStatusRows, formatAge, summarizeBotRows } from '../../shared/bot-status-view';
+import type { BotStatusRow } from '../../shared/bot-status-view';
 
 interface Props {
   status: StatusSnapshot | null;
@@ -45,6 +47,55 @@ export function OverviewPage({ status, v3, components, onGo, onToast }: Props): 
    */
   const botRows = buildBotStatusRows(status?.instances, status?.remoteBots, status?.updatedAt ?? Date.now());
   const botSummary = summarizeBotRows(botRows);
+
+  /* ---------------- P2-14：远端 Bot 逐个操作入口 ---------------- */
+  /** 正在执行的操作（键 = profileId:dir:action），用于行内 loading */
+  const [opBusy, setOpBusy] = useState<string | null>(null);
+  /** 待输入密码的操作（密码认证的远端不能后台轮询，也拿不到密码） */
+  const [opAsk, setOpAsk] = useState<{ row: BotStatusRow; action: 'start' | 'stop' | 'restart' } | null>(null);
+  const [opPassword, setOpPassword] = useState('');
+
+  const opVerb = (a: 'start' | 'stop' | 'restart'): string => (a === 'start' ? '启动' : a === 'stop' ? '停止' : '重启');
+
+  /** 真正执行一次远端操作；完成后立刻重新采集状态。 */
+  const runRemoteOp = async (
+    row: BotStatusRow,
+    action: 'start' | 'stop' | 'restart',
+    secret?: RemoteSecret
+  ): Promise<void> => {
+    if (!row.profileId || !row.dir) {
+      onToast('这条记录缺少远端档案或目录信息，无法操作', 'err');
+      return;
+    }
+    const key = `${row.profileId}:${row.dir}:${action}`;
+    setOpBusy(key);
+    try {
+      const r = await window.shellApi.remoteBotControl(row.profileId, row.dir, action, secret);
+      if (r.ok) onToast(`已${opVerb(action)}「${row.name}」`, 'ok');
+      else onToast(`${opVerb(action)}失败：${r.reason ?? '未知原因'}`, 'err');
+    } catch (err) {
+      onToast(`${opVerb(action)}失败：${(err as Error).message}`, 'err');
+    } finally {
+      setOpBusy(null);
+      // 状态是慢轮询（15s），这里主动重采一次，操作完立刻能看到结果
+      void window.shellApi.remoteStatusRefresh().catch(() => undefined);
+    }
+  };
+
+  /**
+   * 点按钮后的分流：
+   * - 密钥认证的远端 → 直接执行（私钥在档案里）
+   * - 密码认证的远端 → 先要密码（密码不落盘，后台轮询拿不到，只能问用户要）
+   */
+  const beginRemoteOp = (row: BotStatusRow, action: 'start' | 'stop' | 'restart'): void => {
+    const profile = v3?.remotes.find((r) => r.id === row.profileId);
+    if (!profile || profile.authMethod === 'password') {
+      setOpPassword('');
+      setOpAsk({ row, action });
+      return;
+    }
+    void runRemoteOp(row, action);
+  };
 
   return (
     <div className="page">
@@ -152,6 +203,25 @@ export function OverviewPage({ status, v3, components, onGo, onToast }: Props): 
                         </div>
                       </div>
                       {r.error ? <Chip kind="warn">{r.error}</Chip> : null}
+                      {/* P2-14：远端 Bot 逐个操作入口 —— 不用再跑到远端页 */}
+                      {r.scope === 'remote' && r.profileId && r.dir ? (
+                        <span className="row" style={{ gap: 4 }}>
+                          {(['start', 'stop', 'restart'] as const).map((a) => {
+                            const busy = opBusy === `${r.profileId}:${r.dir}:${a}`;
+                            return (
+                              <button
+                                key={a}
+                                className="btn btn-sm"
+                                disabled={opBusy !== null}
+                                title={`${opVerb(a)}远端「${r.name}」`}
+                                onClick={() => beginRemoteOp(r, a)}
+                              >
+                                {busy ? '…' : opVerb(a)}
+                              </button>
+                            );
+                          })}
+                        </span>
+                      ) : null}
                     </div>
                   ))}
                   <div className="row" style={{ marginTop: 10, gap: 8 }}>
@@ -301,6 +371,55 @@ export function OverviewPage({ status, v3, components, onGo, onToast }: Props): 
           </Card>
         </div>
       </div>
+
+      {/* P2-14：密码认证的远端 —— 密码不落盘，后台轮询拿不到，只能在这里问一次 */}
+      {opAsk ? (
+        <Modal
+          title={`${opVerb(opAsk.action)}远端「${opAsk.row.name}」`}
+          subtitle={opAsk.row.dir}
+          onClose={() => setOpAsk(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setOpAsk(null)}>取消</button>
+              <button
+                className="btn btn-primary"
+                disabled={!opPassword}
+                onClick={() => {
+                  const { row, action } = opAsk;
+                  setOpAsk(null);
+                  void runRemoteOp(row, action, { password: opPassword });
+                  setOpPassword('');
+                }}
+              >
+                {opVerb(opAsk.action)}
+              </button>
+            </>
+          }
+        >
+          <div className="field">
+            <span className="field-label">SSH 密码</span>
+            <input
+              className="input"
+              type="password"
+              autoFocus
+              value={opPassword}
+              onChange={(e) => setOpPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && opPassword) {
+                  const { row, action } = opAsk;
+                  setOpAsk(null);
+                  void runRemoteOp(row, action, { password: opPassword });
+                  setOpPassword('');
+                }
+              }}
+            />
+            <span className="field-hint">
+              这个远端用的是密码认证，密码不会落盘 —— 每次操作都要重新输入一次。
+              换成密钥认证就能一键操作。
+            </span>
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }
