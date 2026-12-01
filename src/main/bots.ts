@@ -75,6 +75,37 @@ export function initBots(userDataDir: string): void {
 export function listBots(): Bot[] { return bots.slice(); }
 
 /**
+ * 直接按记录写入 Bot 档案（配置包导入用）。
+ *
+ * 与 `saveBot()` 的区别：**保留原 id 与 createdAt**，且不碰内核配置。
+ * 导入的是「别人机器上的档案」，id 必须保持一致，否则接入点对不上 Bot。
+ * token 被清空了 —— 这里补一个本地生成的占位 token，内核侧真实 token 由
+ * 用户在「机器人 → 接入点」里重新设置。
+ */
+export function importBots(records: Bot[]): { imported: number; skipped: number } {
+  let imported = 0;
+  let skipped = 0;
+  for (const rec of records) {
+    if (!rec?.id || !rec?.uin) { skipped += 1; continue; }
+    if (bots.some((b) => b.id === rec.id)) { skipped += 1; continue; }
+    // 同一 QQ 号在本机已有档案 → 跳过（不静默覆盖，那会改掉用户正在用的 Bot）
+    if (bots.some((b) => b.uin === rec.uin)) { skipped += 1; continue; }
+    bots = [
+      ...bots,
+      {
+        ...rec,
+        id: rec.id,
+        createdAt: rec.createdAt || Date.now(),
+        token: rec.token || makeToken()
+      }
+    ];
+    imported += 1;
+  }
+  if (imported > 0) persist();
+  return { imported, skipped };
+}
+
+/**
  * 端口是否真的空闲。
  *
  * 实测教训（Windows）：只做 `listen(port,'127.0.0.1')` 会把**已被占用**的端口判成空闲 ——

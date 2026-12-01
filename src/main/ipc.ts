@@ -16,6 +16,7 @@ import {
   getActiveBotId, setActiveBotId
 } from './config';
 import { logError, logInfo, logStore, logWarn } from './log-tail';
+import { exportBundleTo, previewImport, applyImport } from './config-transfer';
 import { getSnapshot, refreshNow, maskUin } from './status';
 import { performAction } from './process-manager';
 import * as webui from './webui';
@@ -682,6 +683,34 @@ export function registerIpc(): void {
   ipcMain.handle('external:open', (_e, url: string) => { webui.openExternalSafe(url); return true; });
   ipcMain.handle('webui:external', (_e, mode: 'edge' | 'browser') => { webui.openWebUIExternal(mode); return true; });
   ipcMain.handle('autostart:set', (_e, enabled: boolean) => applyAutoStart(enabled));
+
+  /* ---------------- P2-12 配置包导出 / 导入 ---------------- */
+  ipcMain.handle('config:export', async (_e, destPath: string) => {
+    const win = getMainWindow();
+    // 没给路径就让用户选保存位置（渲染层一般会先弹对话框；这里是兜底）
+    let target = destPath;
+    if (!target) {
+      if (!win) return { ok: false, reason: '没有可用窗口' };
+      const r = await dialog.showSaveDialog(win, {
+        title: '导出配置包',
+        defaultPath: path.join(app.getPath('documents'), `napcat-base-config-${new Date().toISOString().slice(0, 10)}.zip`),
+        filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+      });
+      if (r.canceled || !r.filePath) return { ok: false, reason: '已取消' };
+      target = r.filePath;
+    }
+    const res = exportBundleTo(target, app.getVersion());
+    if (res.ok) refreshNow();
+    return res;
+  });
+  // 预览：只读，一个字节都不写
+  ipcMain.handle('config:import:preview', (_e, zipPath: string) => previewImport(zipPath));
+  // 执行：先备份再写
+  ipcMain.handle('config:import:apply', (_e, zipPath: string, strategy: 'skip' | 'overwrite' | 'rename') => {
+    const res = applyImport(zipPath, strategy);
+    if (res.ok) refreshNow();
+    return res;
+  });
 
   /* ---------------- token / 选号：一律跟随活动 Bot ---------------- */
   ipcMain.handle('token:masked', () => {

@@ -38,6 +38,10 @@ const api: ShellApi = {
   openFolder: (kind) => invoke('folder:open', kind),
   browsePath: (kind, title) => invoke('dialog:browse', kind, title),
   openExternal: (url) => invoke('external:open', url),
+  // P2-12 配置包导出 / 导入
+  configExport: (destPath) => invoke('config:export', destPath),
+  configImportPreview: (zipPath) => invoke('config:import:preview', zipPath),
+  configImportApply: (zipPath, strategy) => invoke('config:import:apply', zipPath, strategy),
   openWebUIExternal: (mode) => invoke('webui:external', mode),
   setAutoStart: (enabled) => invoke('autostart:set', enabled),
   components: () => invoke('components:list'),

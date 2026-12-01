@@ -217,6 +217,33 @@ export function listRemotes(): RemoteProfile[] {
   return remotes.slice();
 }
 
+/**
+ * 直接按记录写入远端档案（配置包导入用）。
+ *
+ * 保留原 id 与 knownFingerprint —— 主机指纹是**安全凭据**：
+ * 换了机器后指纹不一致时应用会拒绝连接，那正是我们要的行为，不能因为导入而丢掉。
+ */
+export function importRemotes(records: RemoteProfile[]): { imported: number; skipped: number } {
+  let imported = 0;
+  let skipped = 0;
+  for (const rec of records) {
+    if (!rec?.id || !rec?.host || !rec?.username) { skipped += 1; continue; }
+    const byId = remotes.findIndex((r) => r.id === rec.id);
+    if (byId >= 0) {
+      remotes[byId] = { ...remotes[byId], ...rec };
+      imported += 1;
+      continue;
+    }
+    remotes.push({ ...rec, createdAt: rec.createdAt || Date.now() });
+    imported += 1;
+  }
+  if (imported > 0) {
+    persistRemotes();
+    emit();
+  }
+  return { imported, skipped };
+}
+
 export function saveRemote(input: RemoteInput): RemoteProfile[] {
   const now = Date.now();
   const host = String(input.host ?? '').trim();

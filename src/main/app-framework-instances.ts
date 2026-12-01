@@ -88,6 +88,37 @@ export function listAppFrameworkInstances(): AppFrameworkInstanceRecord[] {
   return store.items.map((i) => ({ ...i }));
 }
 
+/**
+ * 直接按记录写入框架实例（配置包导入用）。
+ *
+ * 只写**登记**，不启动、不装依赖 —— 框架目录还在不在由体检说了算。
+ * 目录不存在时仍然登记（用户可能稍后才把目录拷过来），但 state 标为 stopped。
+ */
+export function importAppFrameworkInstances(
+  records: AppFrameworkInstanceRecord[]
+): { imported: number; skipped: number } {
+  let imported = 0;
+  let skipped = 0;
+  for (const rec of records) {
+    if (!rec?.id || !rec?.root) { skipped += 1; continue; }
+    const idx = store.items.findIndex((i) => i.id === rec.id);
+    const exists = fs.existsSync(rec.root);
+    const next: AppFrameworkInstanceRecord = {
+      ...rec,
+      createdAt: rec.createdAt || Date.now(),
+      // pid 是别的机器上的进程号，本机无意义 —— 必须清掉，否则会误杀本机同号进程
+      pid: undefined,
+      state: exists ? 'stopped' : 'stopped',
+      lastError: exists ? undefined : `目录在本机不存在：${rec.root}`
+    };
+    if (idx >= 0) store.items[idx] = next;
+    else store.items.push(next);
+    imported += 1;
+  }
+  if (imported > 0) persist();
+  return { imported, skipped };
+}
+
 export function getAppFrameworkInstance(id: string): AppFrameworkInstanceRecord | undefined {
   return store.items.find((i) => i.id === id);
 }

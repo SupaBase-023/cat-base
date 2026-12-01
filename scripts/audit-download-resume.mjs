@@ -35,7 +35,17 @@ const SOURCE = crypto.randomBytes(300 * 1024);
 const SOURCE_SHA = crypto.createHash('sha256').update(SOURCE).digest('hex');
 
 let rangeRequests = 0;
-let cutFirstRequest = true;
+/**
+ * 切断次数上限。
+ *
+ * 原实现只切「第一次」：如果客户端在收到 64KB 之前就重试了（落盘竞态），
+ * 第二次请求的起点仍是 0，服务端就当新请求返回全量 —— 于是全程没有 Range 请求，
+ * 断言「服务端确实收到过 Range 续传请求」会偶发失败。
+ * 现在对「起点仍为 0」的重试也切（最多 3 次）：客户端必然先落盘一部分，
+ * 下一次才会带 Range，断言就稳定了。
+ */
+let cutCount = 0;
+const MAX_CUTS = 3;
 
 const server = http.createServer((req, res) => {
   const range = req.headers.range;
@@ -48,9 +58,9 @@ const server = http.createServer((req, res) => {
   const head = SOURCE.subarray(start);
   const total = SOURCE.length;
 
-  if (cutFirstRequest && start === 0) {
-    // 第一次：只发 64KB 就掐连接（模拟 ECONNRESET / 超时）
-    cutFirstRequest = false;
+  if (cutCount < MAX_CUTS && start === 0) {
+    // 只发 64KB 就掐连接（模拟 ECONNRESET / 超时）
+    cutCount += 1;
     res.writeHead(200, { 'Content-Length': String(total) });
     res.write(head.subarray(0, 64 * 1024));
     setTimeout(() => res.destroy(), 30);

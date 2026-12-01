@@ -503,6 +503,14 @@ export interface ShellApi {
   openFolder(kind: 'logs' | 'userData' | 'shell'): Promise<void>;
   browsePath(kind: 'file' | 'directory', title: string): Promise<string | null>;
   openExternal(url: string): Promise<void>;
+
+  /* ---------------- P2-12 配置包导出 / 导入 ---------------- */
+  /** 导出配置包到指定路径（.zip）。 */
+  configExport(destPath: string): Promise<ConfigExportResult>;
+  /** 预览配置包（只读，不写任何东西）。 */
+  configImportPreview(zipPath: string): Promise<ConfigImportPreview>;
+  /** 执行导入（按策略处理冲突）。 */
+  configImportApply(zipPath: string, strategy: ConfigImportStrategy): Promise<ConfigImportResult>;
   openWebUIExternal(mode: 'edge' | 'browser'): Promise<void>;
   setAutoStart(enabled: boolean): Promise<ActionResult>;
   components(): Promise<ComponentInfo[]>;
@@ -1535,4 +1543,59 @@ export interface GroupFileListResult {
   reason?: string;
   items: GroupFileItem[];
   capacity?: GroupFileCapacity;
+}
+
+/* ------------------------- P2-12 配置包导出 / 导入 ------------------------- */
+
+/** 冲突处理策略。 */
+export type ConfigImportStrategy = 'skip' | 'overwrite' | 'rename';
+
+/** 一个冲突项。 */
+export interface ConfigConflict {
+  /** 冲突类型 */
+  kind: 'same-id' | 'same-uin' | 'same-endpoint' | 'same-root';
+  /** 哪一部分 */
+  section: 'bots' | 'remotes' | 'frameworks' | 'endpoints';
+  /** 本机已有那条的标识 */
+  existingId: string;
+  /** 包里那条的标识 */
+  incomingId: string;
+  /** 一句话说明 */
+  detail: string;
+}
+
+/** 配置包清单。 */
+export interface ConfigBundleManifest {
+  formatVersion: number;
+  exportedAt: string;
+  appVersion: string;
+  sections: string[];
+  counts: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  /** 被清空的机密字段（诚实告知，不静默） */
+  redacted: string[];
+}
+
+export interface ConfigExportResult {
+  ok: boolean;
+  reason?: string;
+  exportPath?: string;
+  manifest?: ConfigBundleManifest;
+  bytes?: number;
+}
+
+export interface ConfigImportPreview {
+  ok: boolean;
+  reason?: string;
+  manifest?: ConfigBundleManifest;
+  counts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  conflicts: ConfigConflict[];
+  cleanCounts?: { bots: number; remotes: number; frameworks: number; endpoints: number };
+}
+
+export interface ConfigImportResult {
+  ok: boolean;
+  reason?: string;
+  imported: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  skipped: { bots: number; remotes: number; frameworks: number; endpoints: number };
+  notes: string[];
 }

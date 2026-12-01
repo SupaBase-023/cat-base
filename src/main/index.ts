@@ -27,6 +27,7 @@ import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal, setAntiRecall } from './chat';
 import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
+import { setBundleUserData } from './config-transfer';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
   cursorScreenSourceId, openCaptureOverlay
@@ -67,6 +68,8 @@ function bootstrap(): void {
   initBots(app.getPath('userData'));
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
+  // P2-12：配置包导入时要把本机的 bots.json / remotes.json / app-frameworks.json 备份到包旁边
+  setBundleUserData(app.getPath('userData'));
   initRemoteWatch(app.getPath('userData'));
   // P2-11：远端 Bot 状态采集（慢轮询 + 缓存）。档案来源注入，避免 remote-status 直接依赖 v3。
   initRemoteStatus(() => listRemotes());

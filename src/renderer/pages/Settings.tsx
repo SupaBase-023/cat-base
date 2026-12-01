@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   AppConfig, AppInfo, AppUpdateCheck, AppUpdateProgress, ComponentSource, ConfigBundle,
+  ConfigExportResult, ConfigImportPreview, ConfigImportResult, ConfigImportStrategy,
   LocalPackageScan, LogEntry, StatusSnapshot, UpdateSettings
 } from '../../shared/types';
 import type { Route } from '../App';
@@ -55,6 +56,14 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
   const [updUrl, setUpdUrl] = useState('');
   const [checking, setChecking] = useState(false);
   const [srcInfo, setSrcInfo] = useState<ComponentSource | null>(null);
+
+  /* ------------------------ 配置包导出 / 导入（P2-12） ------------------------ */
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundlePreview, setBundlePreview] = useState<ConfigImportPreview | null>(null);
+  const [bundleZip, setBundleZip] = useState('');
+  const [bundleStrategy, setBundleStrategy] = useState<ConfigImportStrategy>('skip');
+  const [bundleResult, setBundleResult] = useState<ConfigImportResult | null>(null);
+  const [bundleExport, setBundleExport] = useState<ConfigExportResult | null>(null);
 
   useEffect(() => {
     void window.shellApi.componentUpdateSettings().then((v) => {
@@ -423,6 +432,147 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
             <button className="btn btn-sm" onClick={() => onGo('tasks')}>去任务页</button>
           </Row>
         </Group>
+      ) : null}
+
+      {activeTab === '数据' ? (
+        <>
+          <Group
+            title="配置包导出 / 导入"
+            desc="把「Bot 档案 / 远端档案 / OneBot 接入点 / 应用端框架实例」打包成一个 ZIP，换机器或备份时用。导入会先给你看冲突，再由你决定怎么处理。"
+          >
+            <Row
+              name="导出配置包"
+              hint="只带走配置，不带运行时本体（QQ / 内核要另装）、不带聊天记录。token 与密码会被清空 —— 这是有意的，写进 ZIP 等于把凭据散落到各处。"
+            >
+              <button
+                className="btn btn-sm"
+                disabled={bundleBusy}
+                onClick={() => {
+                  setBundleBusy(true);
+                  setBundleExport(null);
+                  void window.shellApi
+                    .configExport('')
+                    .then((r) => {
+                      setBundleExport(r);
+                      if (r.ok) onToast(`已导出配置包：${r.exportPath ?? ''}`, 'ok');
+                      else onToast(r.reason ?? '导出失败', 'err');
+                    })
+                    .catch((e: Error) => onToast(`导出失败：${e.message}`, 'err'))
+                    .finally(() => setBundleBusy(false));
+                }}
+              >
+                导出
+              </button>
+            </Row>
+            <Row name="导入配置包" hint="先预览冲突，再执行。执行前会自动备份本机的现有配置。">
+              <button
+                className="btn btn-sm"
+                disabled={bundleBusy}
+                onClick={() => {
+                  setBundleBusy(true);
+                  setBundlePreview(null);
+                  setBundleResult(null);
+                  void window.shellApi
+                    .browsePath('file', '选择配置包（.zip）')
+                    .then((p) => {
+                      if (!p) return null;
+                      setBundleZip(p);
+                      return window.shellApi.configImportPreview(p);
+                    })
+                    .then((pv) => {
+                      if (!pv) return;
+                      setBundlePreview(pv);
+                      if (!pv.ok) onToast(pv.reason ?? '无法读取配置包', 'err');
+                    })
+                    .catch((e: Error) => onToast(`读取失败：${e.message}`, 'err'))
+                    .finally(() => setBundleBusy(false));
+                }}
+              >
+                选择并预览
+              </button>
+            </Row>
+            {bundleExport?.ok && bundleExport.manifest ? (
+              <Row name="上次导出" hint={`${bundleExport.bytes ?? 0} 字节 · ${bundleExport.exportPath ?? ''}`}>
+                <span className="tiny faint">
+                  Bot {bundleExport.manifest.counts.bots} · 远端 {bundleExport.manifest.counts.remotes} · 接入点{' '}
+                  {bundleExport.manifest.counts.endpoints} · 框架 {bundleExport.manifest.counts.frameworks}
+                </span>
+              </Row>
+            ) : null}
+            {bundleExport?.manifest?.redacted?.length ? (
+              <Row name="已清空的机密" hint="这些字段没有写进包里（导入后需要自己重新设置）">
+                <span className="tiny faint mono">{bundleExport.manifest.redacted.join('、')}</span>
+              </Row>
+            ) : null}
+          </Group>
+
+          {bundlePreview ? (
+            <Group
+              title="导入预览"
+              desc={bundlePreview.ok
+                ? `包里有 Bot ${bundlePreview.counts?.bots ?? 0} / 远端 ${bundlePreview.counts?.remotes ?? 0} / 接入点 ${bundlePreview.counts?.endpoints ?? 0} / 框架 ${bundlePreview.counts?.frameworks ?? 0}`
+                : '这个文件读不出配置内容'}
+            >
+              {bundlePreview.conflicts.length > 0 ? (
+                <>
+                  <Row name="冲突" hint="与本机已有记录重复。选一种处理方式：">
+                    <span className="row" style={{ gap: 6 }}>
+                      {(['skip', 'overwrite', 'rename'] as ConfigImportStrategy[]).map((s) => (
+                        <button
+                          key={s}
+                          className={`btn btn-sm${bundleStrategy === s ? ' btn-primary' : ''}`}
+                          onClick={() => setBundleStrategy(s)}
+                        >
+                          {s === 'skip' ? '跳过冲突' : s === 'overwrite' ? '覆盖' : '改名'}
+                        </button>
+                      ))}
+                    </span>
+                  </Row>
+                  <div style={{ padding: '4px 0 10px' }}>
+                    {bundlePreview.conflicts.map((c, i) => (
+                      <div className="tiny" key={`${c.section}-${c.incomingId}-${i}`} style={{ padding: '3px 0' }}>
+                        <span className="chip chip-warn">{c.section}</span> {c.detail}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <Row name="冲突"><span className="chip chip-ok">无冲突</span></Row>
+              )}
+              <Row name="执行">
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={!bundlePreview.ok || bundleBusy}
+                  onClick={() => {
+                    setBundleBusy(true);
+                    void window.shellApi
+                      .configImportApply(bundleZip, bundleStrategy)
+                      .then((r) => {
+                        setBundleResult(r);
+                        if (r.ok) {
+                          const imp = r.imported;
+                          onToast(`已导入：Bot ${imp.bots} / 远端 ${imp.remotes} / 框架 ${imp.frameworks} / 接入点 ${imp.endpoints}`, 'ok');
+                        } else {
+                          onToast(r.reason ?? '导入失败', 'err');
+                        }
+                      })
+                      .catch((e: Error) => onToast(`导入失败：${e.message}`, 'err'))
+                      .finally(() => setBundleBusy(false));
+                  }}
+                >
+                  执行导入
+                </button>
+              </Row>
+              {bundleResult ? (
+                <div style={{ padding: '4px 0 0' }}>
+                  {bundleResult.notes.map((n, i) => (
+                    <div className="tiny faint" key={i} style={{ padding: '2px 0' }}>{n}</div>
+                  ))}
+                </div>
+              ) : null}
+            </Group>
+          ) : null}
+        </>
       ) : null}
 
       {activeTab === '关于' ? (
