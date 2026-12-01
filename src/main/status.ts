@@ -16,6 +16,7 @@ import { webuiFeatureProbe } from './port-resolver';
 import { logWarn } from './log-tail';
 import { runtime, getRuntime } from './runtime';
 import { tailBootLog } from './log-tail';
+import { getRemoteBotViews } from './remote-status';
 
 const execFileAsync = promisify(execFile);
 const POLL_MS = 1500;
@@ -37,6 +38,7 @@ function emptySnapshot(): StatusSnapshot {
     discoveryTotal: 3,
     trayState: 'idle',
     resources: { cpu: null, memory: null },
+    remoteBots: [],
     updatedAt: 0
   };
 }
@@ -354,6 +356,8 @@ async function pollInner(): Promise<void> {
     trayState,
     resources: sampleResources(),
     botMetrics,
+    // P2-11：远端 Bot 状态并入同一份快照（读缓存，不在这里发 SSH 请求）
+    remoteBots: getRemoteBotViews(),
     updatedAt: now
   };
   snapshotListener?.(snapshot);

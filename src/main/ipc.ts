@@ -74,6 +74,7 @@ import { sshCapability } from './remote-exec';
 import {
   clearRemoteBot, getRemoteBot, remoteControl, remoteLogs, remoteStatus, saveRemoteBot
 } from './remote-bot';
+import { getRemoteBotViews, refreshRemoteStatuses } from './remote-status';
 import {
   listTerminals, createTerminal, writeTerminal, killTerminal,
   type TerminalCwdKind
@@ -346,6 +347,17 @@ export function registerIpc(): void {
   ipcMain.handle('remote:forget', (_e, profileId: string) => {
     clearRemoteBot(profileId);
     return true;
+  });
+
+  /* ---- P2-11：远端 Bot 状态并入状态面板 ---- */
+  // 读缓存（不发网络请求）—— 面板的 1.5s 快照靠它渲染远端行
+  ipcMain.handle('remote:status:views', () => getRemoteBotViews());
+  // 手动刷新：立刻跑一轮 SSH 采集（面板上「刷新远端状态」按钮）
+  ipcMain.handle('remote:status:refresh', async () => {
+    const views = await refreshRemoteStatuses();
+    // 采集完推一次状态快照，让面板立刻拿到新值（不等下一个 1.5s 周期）
+    refreshNow();
+    return views;
   });
 
   /* ---- P2-9 跨机端口转发（SSH 隧道） ---- */

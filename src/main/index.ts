@@ -14,11 +14,14 @@ import {
 } from './window-manager';
 import { runtime, clearAllTimers } from './runtime';
 import { notify } from './notify';
-import { startV3, stopV3, onV3Update } from './v3';
+import { startV3, stopV3, onV3Update, listRemotes } from './v3';
 import { initBots, stopAllBots, startBot, stopBot, listBots } from './bots';
 import { initComponents } from './component-manager';
 import { initRemoteBots } from './remote-bot';
 import { initRemoteWatch } from './remote-watch';
+import {
+  initRemoteStatus, startRemoteStatusLoop, stopRemoteStatusLoop
+} from './remote-status';
 import { startBotMetrics, stopBotMetrics } from './bot-metrics';
 import { terminalEvents, shutdownTerminals } from './terminal';
 import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgroundReceive, chatUnreadTotal, setAntiRecall } from './chat';
@@ -65,6 +68,8 @@ function bootstrap(): void {
   initComponents(app.getPath('userData'));
   initRemoteBots(app.getPath('userData'));
   initRemoteWatch(app.getPath('userData'));
+  // P2-11：远端 Bot 状态采集（慢轮询 + 缓存）。档案来源注入，避免 remote-status 直接依赖 v3。
+  initRemoteStatus(() => listRemotes());
   initChat(app.getPath('userData'));
   initGroupFiles(app.getPath('userData'));
   initAppFrameworkInstances(app.getPath('userData'));
@@ -186,6 +191,8 @@ function bootstrap(): void {
   );
 
   startStatusLoop();
+  // P2-11：远端状态慢轮询（15s，SSH 往返很慢，独立于 1.5s 的本机快照循环）
+  startRemoteStatusLoop();
   // B2：全进程唯一的资源采样器（3s，只采正在运行的 Bot），结果随 status 快照下发。
   startBotMetrics();
   startV3(app.getPath('userData'));
@@ -237,6 +244,7 @@ function bootstrap(): void {
   app.on('before-quit', () => {
     runtime.quitting = true;
     stopStatusLoop();
+    stopRemoteStatusLoop();
     stopBotMetrics();
     stopV3();
     clearAllTimers();

@@ -200,7 +200,41 @@ export interface StatusSnapshot {
   resources: { cpu: number | null; memory: number | null };
   /** 每只「正在运行」的 Bot 的资源采样（B2）；未运行 / 未采到 = 没有这个 key */
   botMetrics?: Record<string, BotMetricInfo>;
+  /** 远端 Bot 的实时状态（P2-11）：本机档案 + 远端档案统一在一处看 */
+  remoteBots?: RemoteBotStatusView[];
   updatedAt: number;
+}
+
+/* --------------------------- 远端 Bot 状态（P2-11） --------------------------- */
+
+/**
+ * 一只远端 Bot 的展示形状。
+ *
+ * 与本机 InstanceView 并列但**刻意不合并成同一个类型**：本机 Bot 的状态来自
+ * 进程/端口取证（可高频轮询），远端 Bot 的状态来自 SSH 往返（一次要几秒），
+ * 两者的新鲜度与可信度完全不同。混成一个类型会让 UI 不知道该不该信任它。
+ */
+export interface RemoteBotStatusView {
+  /** 对应的远端 SSH 档案 id */
+  profileId: string;
+  /** 档案名（远端主机昵称） */
+  profileName: string;
+  /** 远端部署目录 */
+  dir: string;
+  /** 部署方式：原生 / Docker */
+  mode: 'native' | 'docker';
+  /** 运行态：running / stopped / missing / unknown */
+  state: RemoteRunState;
+  /** 人类可读状态说明 */
+  message: string;
+  /** 已运行时长（原生模式有，Docker 模式没有） */
+  uptime?: string;
+  /** 最后一行日志 */
+  lastLog?: string;
+  /** 本次状态是多久前取得的（毫秒）；null = 从没取到过 */
+  checkedAt: number | null;
+  /** 取状态本身是否失败（连接不上 / 认证失败等） */
+  error?: string;
 }
 
 /* ---------------------------- Bot 资源采样（B2） ---------------------------- */
@@ -642,6 +676,10 @@ export interface ShellApi {
   remoteBotControl(profileId: string, dir: string, action: 'start' | 'stop' | 'restart', secret?: RemoteSecret): Promise<RemoteControlResult>;
   remoteBotLogs(profileId: string, dir: string, lines: number, secret?: RemoteSecret): Promise<RemoteLogsResult>;
   remoteForget(profileId: string): Promise<boolean>;
+  /** P2-11：远端 Bot 状态行（读缓存，不发网络请求） */
+  remoteStatusViews(): Promise<RemoteBotStatusView[]>;
+  /** P2-11：立刻跑一轮远端状态采集并返回最新结果 */
+  remoteStatusRefresh(): Promise<RemoteBotStatusView[]>;
 
   /* ---- P2-9 远端 Docker 部署 + 跨机端口转发 ---- */
   /** 建立跨机端口转发（本地 127.0.0.1:<local> → 远端 127.0.0.1:<remote>）。 */

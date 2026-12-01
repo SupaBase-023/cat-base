@@ -166,6 +166,9 @@ const api: ShellApi = {
   remoteBotControl: (profileId, dir, action, secret) => invoke('remote:bot:control', profileId, dir, action, secret),
   remoteBotLogs: (profileId, dir, lines, secret) => invoke('remote:bot:logs', profileId, dir, lines, secret),
   remoteForget: (profileId) => invoke('remote:forget', profileId),
+  // P2-11：远端 Bot 状态（读缓存 / 立刻重采一轮）
+  remoteStatusViews: () => invoke('remote:status:views'),
+  remoteStatusRefresh: () => invoke('remote:status:refresh'),
   remoteTunnelStart: (profileId, remotePort, secret) => invoke('remote:tunnel:start', profileId, remotePort, secret),
   remoteTunnelStop: (id) => invoke('remote:tunnel:stop', id),
   remoteTunnelList: () => invoke('remote:tunnel:list'),

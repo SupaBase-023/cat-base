@@ -1,6 +1,7 @@
 import type { ComponentInfo, MetricsPoint, StatusSnapshot, V3Snapshot } from '../../shared/types';
 import type { Route } from '../App';
 import { AreaChart, Card, Chip, Dot, Icon, Mascot, fmtTime } from '../ui';
+import { buildBotStatusRows, formatAge, summarizeBotRows } from '../../shared/bot-status-view';
 
 interface Props {
   status: StatusSnapshot | null;
@@ -36,6 +37,14 @@ export function OverviewPage({ status, v3, components, onGo, onToast }: Props): 
   const endpointTotal = status?.instances.reduce((sum, i) => sum + i.runtime.endpointTotal, 0) ?? 0;
   const notices = (v3?.tasks ?? []).slice(0, 6);
   const noInstances = totalBots === 0;
+  /**
+   * P2-11：本机 + 远端 Bot 统一成一份行列表。
+   *
+   * 刻意**不**复用上面 running/totalBots 那套计数 —— 那是「本机 Bot 档案」的口径，
+   * 远端 Bot 不在 bots.json 里，混进去会污染「机器人页」的语义。这里单独算。
+   */
+  const botRows = buildBotStatusRows(status?.instances, status?.remoteBots, status?.updatedAt ?? Date.now());
+  const botSummary = summarizeBotRows(botRows);
 
   return (
     <div className="page">
@@ -108,6 +117,59 @@ export function OverviewPage({ status, v3, components, onGo, onToast }: Props): 
                 </div>
               </div>
               <button className="btn btn-sm" onClick={() => onGo('remote')}>管理</button>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="spread" style={{ padding: '16px 18px 6px' }}>
+              <span className="strong">Bot 运行状态</span>
+              <span className="tiny faint">
+                本机 {botSummary.localRunning}/{botSummary.localTotal} · 远端 {botSummary.remoteRunning}/{botSummary.remoteTotal}
+                {botSummary.remoteStale > 0 ? `（${botSummary.remoteStale} 条状态已过期）` : ''}
+              </span>
+            </div>
+            <div style={{ padding: '4px 18px 14px' }}>
+              {botRows.length === 0 ? (
+                <div className="empty" style={{ padding: '28px 8px' }}>
+                  <span className="empty-icon"><Icon name="bot" size={26} /></span>
+                  <div style={{ color: 'var(--text-2)', fontWeight: 550 }}>还没有任何 Bot</div>
+                  <div className="tiny">本机新建一只，或到「远端」页部署到服务器</div>
+                </div>
+              ) : (
+                <>
+                  {botRows.map((r) => (
+                    <div className="notice" key={r.key}>
+                      <Dot state={r.dot} />
+                      <div className="grow">
+                        <div className="notice-text">
+                          {r.name}
+                          <span className="tiny faint"> · {r.scope === 'local' ? '本机' : `远端${r.mode === 'docker' ? ' · Docker' : ''}`}</span>
+                        </div>
+                        <div className="notice-time">
+                          {r.detail}
+                          {r.subtitle ? ` · ${r.subtitle}` : ''}
+                          {r.scope === 'remote' ? ` · ${formatAge(r.ageMs)}${r.stale ? '（已过期）' : ''}` : ''}
+                        </div>
+                      </div>
+                      {r.error ? <Chip kind="warn">{r.error}</Chip> : null}
+                    </div>
+                  ))}
+                  <div className="row" style={{ marginTop: 10, gap: 8 }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void window.shellApi
+                          .remoteStatusRefresh()
+                          .then(() => onToast('已重新采集远端状态', 'ok'))
+                          .catch((e: Error) => onToast(`采集失败：${e.message}`, 'err'));
+                      }}
+                    >
+                      刷新远端状态
+                    </button>
+                    <button className="btn btn-sm" onClick={() => onGo('remote')}>去远端页</button>
+                  </div>
+                </>
+              )}
             </div>
           </Card>
 

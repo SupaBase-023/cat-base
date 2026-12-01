@@ -55,6 +55,11 @@ export function getRemoteBot(profileId: string): RemoteBotRecord | undefined {
   return records[profileId];
 }
 
+/** 本机记录的「所有已部署到远端的 Bot」（供状态面板统一展示）。 */
+export function listRemoteBots(): RemoteBotRecord[] {
+  return Object.values(records);
+}
+
 export function saveRemoteBot(record: RemoteBotRecord): void {
   records[record.profileId] = record;
   persist();
