@@ -2,6 +2,7 @@ import { mcpService } from './mcp-service';
 import { countEncryptedSecrets, findSecretSlots, getSecretWarnings, isSecretStorageAvailable } from './secret-store';
 import { SECRET_FILES } from './secret-fields';
 import { localWatch, postWebhook, DEFAULT_LOCAL_WATCH } from './local-watch';
+import { onboardingSnapshot, onboardingStore, ONBOARDING_STEPS } from './onboarding';
 import type { LocalWatchSettings } from '../shared/types';
 import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
@@ -951,6 +952,28 @@ export function registerIpc(): void {
     });
     const ok = await postWebhook(target, typeof secret === 'string' ? secret : '', body);
     return { ok, reason: ok ? undefined : '投递失败（地址不通、超时或返回非 2xx）' };
+  });
+
+  /* ---------------------- R3 · G-4：首次启动引导 + 协议同意 ---------------------- */
+  ipcMain.handle('onboarding:state', () => onboardingSnapshot());
+  ipcMain.handle('onboarding:accept', () => {
+    onboardingStore.accept();
+    return onboardingSnapshot();
+  });
+  ipcMain.handle('onboarding:completeStep', (_e, id: unknown, done: unknown) => {
+    const step = ONBOARDING_STEPS.find((s) => s.id === id);
+    if (!step) return onboardingSnapshot();
+    if (done) onboardingStore.completeStep(step.id);
+    else onboardingStore.uncompleteStep(step.id);
+    return onboardingSnapshot();
+  });
+  ipcMain.handle('onboarding:skip', () => {
+    onboardingStore.skip();
+    return onboardingSnapshot();
+  });
+  ipcMain.handle('onboarding:reopen', () => {
+    onboardingStore.reopen();
+    return onboardingSnapshot();
   });
 
   /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */

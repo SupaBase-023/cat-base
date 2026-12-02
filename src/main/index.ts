@@ -32,6 +32,7 @@ import { ensureUserDataDir } from './userdata-migrate';
 import { mcpService } from './mcp-service';
 import { migrateSecrets } from './secret-migrate';
 import { localWatch } from './local-watch';
+import { onboardingStore } from './onboarding';
 import { startStdioServer } from './mcp-stdio';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
@@ -108,6 +109,8 @@ function bootstrap(): void {
    * 状态跨重启保留在 `local-watch-state.json`，避免重启后把上次的离线当成新边沿。
    */
   localWatch.init(app.getPath('userData'));
+  // R3 · G-4：引导与协议同意状态（首次启动时渲染层会自动弹协议与引导）
+  onboardingStore.init(app.getPath('userData'));
   const lwSettings = getBundle().settings.localWatch;
   if (lwSettings?.enabled) {
     void localWatch.apply(lwSettings).then(() => {

@@ -253,6 +253,13 @@ const api: ShellApi = {
   /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
   secretStatus: () => invoke('secret:status'),
 
+  /* ---------------------- R3 · G-4：首次启动引导 + 协议同意 ---------------------- */
+  onboardingState: () => invoke('onboarding:state'),
+  onboardingAccept: () => invoke('onboarding:accept'),
+  onboardingCompleteStep: (id, done) => invoke('onboarding:completeStep', id, done),
+  onboardingSkip: () => invoke('onboarding:skip'),
+  onboardingReopen: () => invoke('onboarding:reopen'),
+
   /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
   localWatchState: () => invoke('localWatch:state'),
   localWatchSettings: () => invoke('localWatch:settings'),

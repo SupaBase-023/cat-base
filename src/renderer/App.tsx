@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AppInfo, ComponentInfo, ConfigBundle, LogEntry, StatusSnapshot, V3Snapshot } from '../shared/types';
+import type { AppInfo, ComponentInfo, ConfigBundle, LogEntry, OnboardingSnapshot, StatusSnapshot, V3Snapshot } from '../shared/types';
 import type { ToastItem } from './ui';
 import { Icon, TitleBar, Toasts } from './ui';
 import { OverviewPage } from './pages/Overview';
+import { AgreementsModal } from './components/AgreementsModal';
+import { OnboardingModal } from './components/OnboardingModal';
 import { BotsPage } from './pages/BotsPage';
 import { ComponentsPage } from './pages/Components';
 import { RemotePage } from './pages/Remote';
@@ -68,6 +70,10 @@ export function App(): JSX.Element {
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [settingsKey, setSettingsKey] = useState(0);
   const [totpOpen, setTotpOpen] = useState(false);
+  /** R3 · G-4：协议同意 / 引导 */
+  const [onboarding, setOnboarding] = useState<OnboardingSnapshot | null>(null);
+  const [agreementOpen, setAgreementOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const toastSeq = useRef(0);
 
   const api = window.shellApi;
@@ -142,6 +148,24 @@ export function App(): JSX.Element {
     void api.v3Snapshot().then(setV3).catch(() => undefined);
     void api.v3Info().then(setInfo).catch(() => undefined);
     refreshComponents();
+
+    /**
+     * R3 · G-4：首次启动 → 协议同意 → 引导。
+     *
+     * 两件事是分开的：
+     * - 协议**必须**同意才能继续（没同意就不能用）
+     * - 引导**可以**跳过，跳过后从设置页随时能重新打开
+     *
+     * 协议版本变了（内容更新）→ 重新弹一次同意。
+     */
+    void api
+      .onboardingState()
+      .then((snap) => {
+        setOnboarding(snap);
+        if (snap.consentRequired) setAgreementOpen(true);
+        else if (!snap.skipped && snap.completed < snap.total) setOnboardingOpen(true);
+      })
+      .catch(() => undefined);
 
     const offConfig = api.onConfigChange((bundle) => { setCfg(bundle); });
     const offStatus = api.onStatus(setStatus);
@@ -298,6 +322,10 @@ export function App(): JSX.Element {
             cfg={cfg} info={info} status={status} logs={logs}
             activeTab={settingsTab} onTab={setSettingsTab}
             onSave={saveSettings} onToast={pushToast} onGo={go}
+            onOpenOnboarding={() => {
+              void api.onboardingReopen().then(setOnboarding);
+              setOnboardingOpen(true);
+            }}
           />
         ) : null}
       </main>
@@ -327,6 +355,47 @@ export function App(): JSX.Element {
         />
       ) : null}
       <Toasts items={toasts} />
+
+      {/* R3 · G-4：协议同意（必须同意才能继续） */}
+      {agreementOpen && onboarding ? (
+        <AgreementsModal
+          documents={onboarding.documents}
+          version={onboarding.agreement.version}
+          onAccept={() => {
+            void api.onboardingAccept().then((snap) => {
+              setOnboarding(snap);
+              setAgreementOpen(false);
+              // 同意完才谈引导 —— 没同意不该先弹引导
+              if (!snap.skipped && snap.completed < snap.total) setOnboardingOpen(true);
+            });
+          }}
+        />
+      ) : null}
+
+      {/* R3 · G-4：首次启动引导（可跳过） */}
+      {onboardingOpen && onboarding ? (
+        <OnboardingModal
+          steps={onboarding.steps}
+          completed={onboarding.completed}
+          total={onboarding.total}
+          reopened={onboarding.skipped === false && onboarding.completed > 0}
+          onGo={(r) => {
+            setOnboardingOpen(false);
+            go(r as Route);
+          }}
+          onComplete={(id) => {
+            void api.onboardingCompleteStep(id, true).then(setOnboarding);
+          }}
+          onUncomplete={(id) => {
+            void api.onboardingCompleteStep(id, false).then(setOnboarding);
+          }}
+          onSkip={() => {
+            void api.onboardingSkip().then(setOnboarding);
+            setOnboardingOpen(false);
+          }}
+          onClose={() => setOnboardingOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

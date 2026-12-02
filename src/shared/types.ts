@@ -894,6 +894,50 @@ export interface ShellApi {
   localWatchCheckNow(): Promise<LocalWatchSnapshot>;
   /** 测试 webhook 能不能通。 */
   localWatchTestWebhook(url: string, secret: string): Promise<{ ok: boolean; reason?: string }>;
+
+  /* ---------------------- R3 · G-4：首次启动引导 + 协议同意 ---------------------- */
+  /** 引导与协议状态快照。 */
+  onboardingState(): Promise<OnboardingSnapshot>;
+  /** 记录同意协议。 */
+  onboardingAccept(): Promise<OnboardingSnapshot>;
+  /** 标记一步完成 / 取消完成。 */
+  onboardingCompleteStep(id: string, done: boolean): Promise<OnboardingSnapshot>;
+  /** 跳过引导。 */
+  onboardingSkip(): Promise<OnboardingSnapshot>;
+  /** 重新打开引导（设置页）。 */
+  onboardingReopen(): Promise<OnboardingSnapshot>;
+}
+
+/** R3 · G-4：引导步骤。 */
+export interface OnboardingStep {
+  id: string;
+  title: string;
+  desc: string;
+  /** 是否必需 */
+  required: boolean;
+  /** 完成后建议去哪个页面 */
+  route?: string;
+  /** 是否已完成 */
+  done: boolean;
+}
+
+/** R3 · G-4：协议文档。 */
+export interface AgreementDocument {
+  id: string;
+  title: string;
+  body: string;
+}
+
+/** R3 · G-4：引导与协议状态。 */
+export interface OnboardingSnapshot {
+  /** 是否需要用户同意协议（未同意，或协议版本变了） */
+  consentRequired: boolean;
+  agreement: { version: string; acceptedAt?: number };
+  documents: AgreementDocument[];
+  steps: OnboardingStep[];
+  completed: number;
+  total: number;
+  skipped: boolean;
 }
 
 /** R3 · G-2：监控快照。 */
