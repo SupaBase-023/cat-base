@@ -3,6 +3,7 @@ import { countEncryptedSecrets, findSecretSlots, getSecretWarnings, isSecretStor
 import { SECRET_FILES } from './secret-fields';
 import { localWatch, postWebhook, DEFAULT_LOCAL_WATCH } from './local-watch';
 import { onboardingSnapshot, onboardingStore, ONBOARDING_STEPS } from './onboarding';
+import { coverageReport, KNOWN_GAPS } from './onebot-coverage';
 import type { LocalWatchSettings } from '../shared/types';
 import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
@@ -975,6 +976,23 @@ export function registerIpc(): void {
     onboardingStore.reopen();
     return onboardingSnapshot();
   });
+
+  /* ---------------------- R2：OneBot 动作覆盖度 ---------------------- */
+  /**
+   * 动作覆盖度报告。设置页要能直接看到「SnowCat 独门动作差哪些」，
+   * 而不是只能通过 AI 调 onebot_coverage 才看得到。
+   */
+  ipcMain.handle('onebot:coverage', async (_e, botId: unknown) => {
+    const id = typeof botId === 'string' ? botId : '';
+    if (!id) return { ok: false, reason: '缺少实例 ID', supported: [], gap: [], knownGaps: KNOWN_GAPS };
+    try {
+      const r = await coverageReport(id);
+      return { ok: true, ...r };
+    } catch (err) {
+      return { ok: false, reason: (err as Error).message, supported: [], gap: [], knownGaps: KNOWN_GAPS };
+    }
+  });
+  /** 内置动作清单已有 onebot:actions 通道（调试台同款），不重复注册。 */
 
   /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
   /**

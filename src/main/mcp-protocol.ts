@@ -377,8 +377,12 @@ export class McpServer {
         serverInfo: { ...MCP_SERVER_INFO },
         instructions:
           '这是 SnowCatQQ Desktop 的 MCP 服务。可以查看机器人状态与日志、诊断运行时健康、' +
-          '管理 Bot 实例（启停 / 发消息）、查看与修改 OneBot 接入点、配置应用端框架对接。' +
-          '改变运行状态或修改配置的操作受授权级别限制，被拒绝时请告知用户去设置里开通。'
+          '管理 Bot 实例（启停 / 发消息）、查看与修改 OneBot 接入点、调用 OneBot v11 动作。' +
+          '改变运行状态或修改配置的操作受授权级别限制，被拒绝时请告知用户去设置里开通。' +
+          '动作覆盖说明：onebot_query 只接受 get_/fetch_ 前缀的只读动作；' +
+          'onebot_call 可调任意动作（内核支持什么就能调什么）。' +
+          '内核支持但本机未内置的动作构成覆盖缺口 —— 用 onebot_coverage 查具体差哪些，' +
+          '并把缺口如实告诉用户，不要假装覆盖了没有的动作。'
       }
     };
   }

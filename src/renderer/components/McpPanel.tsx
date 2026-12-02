@@ -17,6 +17,91 @@ import { useEffect, useState } from 'react';
 import type { McpAuditEntry, McpPermission, McpServiceState } from '../../shared/types';
 import { Switch } from '../ui';
 
+/**
+ * 单个实例的动作覆盖度行（R2）。
+ *
+ * 缺口是**探测**出来的（来源是内核本身），探测不到时如实说明原因 ——
+ * 不猜，也不假装「全覆盖」。
+ */
+function CoverageRow({ botId, name }: { botId: string; name: string }): JSX.Element {
+  const [data, setData] = useState<{
+    ok: boolean;
+    reason?: string;
+    supported: string[];
+    kernelActions: string[] | null;
+    probeError?: string;
+    gap: string[];
+    knownGaps: string[];
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const probe = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      setData(await window.shellApi.onebotCoverage(botId));
+    } catch (err) {
+      setData({
+        ok: false,
+        reason: (err as Error).message,
+        supported: [],
+        kernelActions: null,
+        gap: [],
+        knownGaps: []
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void probe();
+  }, [botId]);
+
+  if (!data) return <div className="tiny">正在探测 {name} 的动作覆盖…</div>;
+
+  return (
+    <div style={{ padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12.5, fontWeight: 700 }}>{name}</span>
+        <span className="chip chip-ok">内置 {data.supported.length} 个通用动作</span>
+        {data.kernelActions ? (
+          <span className={`chip ${data.gap.length > 0 ? 'chip-warn' : 'chip-ok'}`}>
+            内核支持 {data.kernelActions.length} 个
+            {data.gap.length > 0 ? ` · 缺口 ${data.gap.length}` : ' · 无缺口'}
+          </span>
+        ) : (
+          <span className="chip chip-warn">内核动作集探测不到</span>
+        )}
+        <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void probe()}>
+          重新探测
+        </button>
+      </div>
+
+      {data.kernelActions && data.gap.length > 0 ? (
+        <div className="tiny" style={{ marginTop: 6, lineHeight: 1.7 }}>
+          内核支持但本机未内置的动作（AI 仍可用 onebot_call 直接调用）：
+          <br />
+          <code>{data.gap.join('、')}</code>
+        </div>
+      ) : null}
+
+      {data.probeError ? (
+        <div className="tiny" style={{ marginTop: 6, color: 'var(--warn)' }}>
+          探测失败：{data.probeError}
+        </div>
+      ) : null}
+
+      {data.knownGaps?.length ? (
+        <div className="tiny" style={{ marginTop: 6, lineHeight: 1.7 }}>
+          {data.knownGaps.map((g) => (
+            <div key={g}>· {g}</div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 interface Props {
   onToast: (msg: string, kind?: 'ok' | 'info' | 'err') => void;
 }
@@ -64,6 +149,8 @@ function fmtTs(ts: number): string {
 export function McpPanel({ onToast }: Props): JSX.Element {
   const [state, setState] = useState<McpServiceState | null>(null);
   const [token, setToken] = useState('');
+  /** R2：动作覆盖度要按实例探测，所以得先知道有哪些实例。 */
+  const [bots, setBots] = useState<Array<{ id: string; name: string; uin: string }>>([]);
   const [audit, setAudit] = useState<McpAuditEntry[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -72,6 +159,11 @@ export function McpPanel({ onToast }: Props): JSX.Element {
       const s = await window.shellApi.mcpState();
       setState(s);
       setAudit(await window.shellApi.mcpAudit(100));
+      // R2：动作覆盖度按实例探测，先把实例列表拉出来
+      const list = await window.shellApi.botsList();
+      setBots(
+        list.map((b) => ({ id: b.id, name: b.name, uin: b.uin }))
+      );
     } catch (err) {
       onToast(`读取 MCP 状态失败：${(err as Error).message}`, 'err');
     }
@@ -167,6 +259,19 @@ export function McpPanel({ onToast }: Props): JSX.Element {
             label="每次操作需确认"
           />
         </Row>
+      </Group>
+
+      <Group
+        title="动作覆盖"
+        desc="OneBot 动作的覆盖情况。缺口 = 内核支持但本机未内置的动作 —— 缺口是探测出来的，不靠人工清单。"
+      >
+        {bots.length === 0 ? (
+          <div className="tiny">还没有实例。</div>
+        ) : (
+          bots.map((b) => (
+            <CoverageRow key={b.id} botId={b.id} name={b.name || b.uin || b.id} />
+          ))
+        )}
       </Group>
 
       <Group title="连接凭据" desc="每次请求都要带 Bearer token；泄露等于让别人能操控你的机器人。">

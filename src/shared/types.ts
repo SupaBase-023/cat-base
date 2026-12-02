@@ -906,6 +906,24 @@ export interface ShellApi {
   onboardingSkip(): Promise<OnboardingSnapshot>;
   /** 重新打开引导（设置页）。 */
   onboardingReopen(): Promise<OnboardingSnapshot>;
+
+  /* ---------------------- R2：OneBot 动作覆盖度 ---------------------- */
+  /** 动作覆盖度报告（内核支持 vs 本机内置，差集就是缺口）。 */
+  onebotCoverage(botId: string): Promise<{
+    ok: boolean;
+    reason?: string;
+    botId?: string;
+    /** 本机内置支持的通用 OneBot v11 动作 */
+    supported: string[];
+    /** 内核实际支持的动作；null = 探测不到 */
+    kernelActions: string[] | null;
+    /** 探测失败原因 */
+    probeError?: string;
+    /** 内核支持但未内置的动作（覆盖缺口） */
+    gap: string[];
+    /** 定性说明的已知缺口 */
+    knownGaps: string[];
+  }>;
 }
 
 /** R3 · G-4：引导步骤。 */

@@ -260,6 +260,9 @@ const api: ShellApi = {
   onboardingSkip: () => invoke('onboarding:skip'),
   onboardingReopen: () => invoke('onboarding:reopen'),
 
+  /* ---------------------- R2：OneBot 动作覆盖度 ---------------------- */
+  onebotCoverage: (botId) => invoke('onebot:coverage', botId),
+
   /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
   localWatchState: () => invoke('localWatch:state'),
   localWatchSettings: () => invoke('localWatch:settings'),

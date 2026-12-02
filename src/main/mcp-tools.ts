@@ -19,6 +19,8 @@ import * as bots from './bots';
 import * as chat from './chat';
 import * as diagnostics from './diagnostics';
 import * as botEndpoints from './bot-endpoints';
+import { ONEBOT_ACTIONS } from './debug-console';
+import { coverageReport, callAction, isReadonlyAction } from './onebot-coverage';
 
 /** 工具定义里需要的上下文（由上层注入，避免本文件依赖 electron）。 */
 export interface McpToolContext {
@@ -289,6 +291,101 @@ export function buildMcpTools(ctx: McpToolContext): McpToolDef[] {
       if (!r.ok) throw new Error(r.reason ?? '删除失败');
       return r;
     }
+  });
+
+  /* --------------------------- OneBot 动作组（R2） --------------------------- */
+
+  tools.push({
+    name: 'onebot_actions',
+    description:
+      '列出本机内置支持的通用 OneBot v11 动作（调试台同款清单），含每个动作的参数说明。' +
+      '注意：这是「调试最常用」的子集，不是完整 OneBot v11 —— ' +
+      '内核支持的其他通用动作可以直接用 onebot_call 调用。',
+    inputSchema: NO_ARGS,
+    permission: 'readonly',
+    handler: () => ({
+      actions: ONEBOT_ACTIONS.map((a) => ({
+        action: a.action,
+        label: a.label,
+        readonly: isReadonlyAction(a.action),
+        fields: a.fields.map((f) => ({ key: f.key, label: f.label, required: f.required }))
+      })),
+      count: ONEBOT_ACTIONS.length
+    })
+  });
+
+  tools.push({
+    name: 'onebot_query',
+    description:
+      '调用只读类的 OneBot 动作（仅限 get_ / fetch_ 前缀，如 get_login_info、get_group_list）。' +
+      '属于只读级别，但**仅限查询** —— 写操作请用 onebot_call。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        botId: { type: 'string', description: '实例 ID（先用 list_bots 拿到）' },
+        action: { type: 'string', description: '动作名，如 get_login_info' },
+        params: { type: 'object', description: '动作参数（大部分查询动作不需要参数）' }
+      },
+      required: ['botId', 'action']
+    },
+    permission: 'readonly',
+    handler: async (args) => {
+      const botId = str(args, 'botId');
+      const action = str(args, 'action');
+      if (!isReadonlyAction(action)) {
+        throw new Error(
+          `动作 ${action} 不是只读查询 —— 本工具只接受 get_ / fetch_ 前缀的动作。` +
+            '写操作请用 onebot_call。'
+        );
+      }
+      const params = (args.params ?? {}) as Record<string, unknown>;
+      const r = await callAction(botId, action, params);
+      if (!r.ok) throw new Error(r.reason ?? `动作 ${action} 调用失败`);
+      return { action, status: r.status, elapsedMs: r.elapsedMs, data: r.body };
+    }
+  });
+
+  tools.push({
+    name: 'onebot_call',
+    description:
+      '调用任意 OneBot v11 动作（内核支持什么就能调什么，不必在清单里）。' +
+      '属于实例操作级别 —— 可能真的发消息、改资料、撤回消息。' +
+      '动作名不在内置清单里也可以调，但要注意其中可能有 SnowCat 独门动作。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        botId: { type: 'string', description: '实例 ID' },
+        action: { type: 'string', description: '动作名，如 send_group_msg、get_login_info' },
+        params: { type: 'object', description: '动作参数（按内核该动作的 schema 传）' }
+      },
+      required: ['botId', 'action']
+    },
+    permission: 'mutating',
+    handler: async (args) => {
+      const botId = str(args, 'botId');
+      const action = str(args, 'action');
+      const params = (args.params ?? {}) as Record<string, unknown>;
+      const r = await callAction(botId, action, params);
+      if (!r.ok) throw new Error(r.reason ?? `动作 ${action} 调用失败`);
+      return { action, status: r.status, elapsedMs: r.elapsedMs, data: r.body };
+    }
+  });
+
+  tools.push({
+    name: 'onebot_coverage',
+    description:
+      '动作覆盖度报告：内核实际支持哪些动作、本机内置支持哪些、**差哪些**。' +
+      '缺口会自动探测（来源是内核本身），探测不到时会明确说明原因与已知缺口。' +
+      '只读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        botId: { type: 'string', description: '实例 ID' }
+      },
+      required: ['botId']
+    },
+    permission: 'readonly',
+    handler: async (args) => coverageReport(str(args, 'botId'))
   });
 
   return tools;
