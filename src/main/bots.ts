@@ -14,6 +14,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import type { Bot, BotInput } from '../shared/types';
 import { logInfo, logWarn, logError, logOk } from './log-tail';
+import { decryptSecretsInPlace, encryptSecretsInPlace } from './secret-store';
 import { resolveEntry } from './frameworks';
 import { fetchQQInfo, loginCredential } from './api-client';
 
@@ -63,12 +64,44 @@ function readJson<T>(p: string, fb: T): T {
   try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) as T; } catch { return fb; }
 }
 
-function persist(): void { writeJson(file(), { version: 1, bots }); }
+/**
+ * 写盘前把凭据换成密文。
+ *
+ * **必须深拷贝后再加密** —— 内存态要保持明文（业务代码直接用 `bot.token`）。
+ * safeStorage 不可用时保持明文（并在设置页提示），不能因为加密不可用就丢凭据。
+ */
+export function encryptBotSecretsForWrite(list: Bot[]): Bot[] {
+  const copy = JSON.parse(JSON.stringify(list)) as Bot[];
+  encryptSecretsInPlace(copy, BOT_SECRET_PATHS);
+  return copy;
+}
+
+/** bots 数组里的凭据字段路径（根是 bots 数组本身）。 */
+const BOT_SECRET_PATHS = [
+  '$[].token',
+  '$[].connect.websocketClients[].token',
+  '$[].connect.websocketServers[].token'
+];
+
+function persist(): void {
+  writeJson(file(), { version: 1, bots: encryptBotSecretsForWrite(bots) });
+}
 
 export function initBots(userDataDir: string): void {
   baseDir = userDataDir;
   const raw = readJson<{ bots?: Bot[] }>(file(), { bots: [] });
   bots = Array.isArray(raw.bots) ? raw.bots : [];
+  /**
+   * R3 · G-1：凭据解密。
+   *
+   * 落盘态是 `tokenEnc`（safeStorage 密文），内存态统一是明文 `token`。
+   * 解不开的密文（换了用户 / 换了机器）会被清掉并提示 —— 凭据按空处理，
+   * 但绝不因为一个坏密文让整个 bots.json 加载失败。
+   */
+  const r = decryptSecretsInPlace(bots, BOT_SECRET_PATHS);
+  if (r.failed > 0) {
+    logWarn(`${r.failed} 个凭据解密失败（可能换了 Windows 用户或机器），请在对应实例里重新填写 token`);
+  }
   fs.mkdirSync(baseDir, { recursive: true });
 }
 

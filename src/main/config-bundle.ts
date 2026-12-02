@@ -126,10 +126,22 @@ export interface ConfigBundleData {
 
 /* --------------------------- 纯逻辑（可审计） --------------------------- */
 
-/** 判断一个值是不是「需要清空的机密」。 */
+/**
+ * 判断一个值是不是「需要清空的机密」。
+ *
+ * ## 为什么用「包含」而不是「精确等于」
+ * R3 · G-1 之后，落盘态的凭据字段叫 `tokenEnc`（safeStorage 密文）。
+ * 精确匹配 `=== 'token'` 会**漏掉它** → 密文会被打进导出的配置包。
+ *
+ * 密文虽然没有明文那么好读，但它仍是凭据材料，不该外流。
+ * 所以改成包含匹配：`token` / `tokenEnc` / `password` / `passphrase` / `secret` 一律清空。
+ *
+ * 副作用检查：现有字段里含这些词的只有凭据本身
+ * （`credentialKey` 不含、`privateKeyPath` 不含 —— 它是路径不是密钥）。
+ */
 export function isSecretField(key: string): boolean {
   const k = key.toLowerCase();
-  return k === 'token' || k === 'password' || k === 'passphrase' || k === 'secret';
+  return /token|password|passphrase|secret/.test(k);
 }
 
 /**

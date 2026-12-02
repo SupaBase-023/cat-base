@@ -1,4 +1,6 @@
 import { mcpService } from './mcp-service';
+import { countEncryptedSecrets, findSecretSlots, getSecretWarnings, isSecretStorageAvailable } from './secret-store';
+import { SECRET_FILES } from './secret-fields';
 import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
 import fs from 'node:fs';
@@ -914,6 +916,39 @@ export function registerIpc(): void {
   ipcMain.handle('mcp:audit', (_e, limit?: number) => mcpService.recentAudit(limit ?? 200));
   ipcMain.handle('mcp:clearAudit', () => mcpService.clearAudit());
   ipcMain.handle('mcp:exportClientConfig', () => mcpService.exportClientConfig());
+
+  /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
+  /**
+   * 凭据存储状态。设置页要能看到「现在凭据是不是加密的」，
+   * 否则 safeStorage 不可用时用户只能发现「token 又变回明文了」。
+   */
+  ipcMain.handle('secret:status', () => {
+    const available = isSecretStorageAvailable();
+    return {
+      available,
+      /** 降级原因（不可用时说明为什么） */
+      warnings: getSecretWarnings(),
+      /** 各凭据文件的当前状态 */
+      files: SECRET_FILES.map((spec) => {
+        const p = path.join(app.getPath('userData'), spec.file);
+        let plain = 0;
+        let enc = 0;
+        let exists = false;
+        try {
+          exists = fs.existsSync(p);
+          const raw = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+          plain = spec.paths.reduce(
+            (n, sPath) => n + findSecretSlots(raw, sPath).filter((h) => Boolean(h.value)).length,
+            0
+          );
+          enc = countEncryptedSecrets(raw, spec.paths);
+        } catch {
+          /* 文件不存在或不是合法 JSON */
+        }
+        return { file: spec.file, exists, plain, enc };
+      })
+    };
+  });
 }
 export function emitToRenderer(channel: string, payload: unknown): void {
   send(channel, payload);

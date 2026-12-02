@@ -847,6 +847,18 @@ export interface ShellApi {
   mcpClearAudit(): Promise<number>;
   /** 导出给外部 MCP 客户端用的配置文件。 */
   mcpExportClientConfig(): Promise<{ path: string; content: string }>;
+  /** R3 · G-1：凭据加密状态。 */
+  secretStatus(): Promise<SecretStatus>;
+}
+
+/** 凭据存储状态（R3 · G-1）。 */
+export interface SecretStatus {
+  /** 系统凭据加密是否可用 */
+  available: boolean;
+  /** 不可用时的原因 */
+  warnings: string[];
+  /** 各凭据文件的现状 */
+  files: Array<{ file: string; exists: boolean; plain: number; enc: number }>;
 }
 
 /* ============================ R1：MCP 模型 ============================ */

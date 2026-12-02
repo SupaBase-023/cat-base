@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { redactArgs, type AuthPolicy, type McpAuditEntry, type ToolPermission } from './mcp-protocol';
+import { decryptSecretsInPlace, encryptSecretsInPlace } from './secret-store';
 
 /** 授权配置文件名（放在 userData 下）。 */
 export const AUTH_FILE = 'mcp-auth.json';
@@ -64,6 +65,13 @@ export function toAuthPolicy(stored: StoredAuth): AuthPolicy {
 /**
  * 授权管理器：负责持久化 + 审计落盘。
  */
+/**
+ * 授权配置里的凭据字段路径。
+ *
+ * 只有 `token`（MCP 端点的 Bearer token）。
+ */
+const MCP_SECRET_PATHS = ['$.token'];
+
 export class McpAuthStore {
   private readonly userDataDir: string;
   private stored: StoredAuth;
@@ -81,6 +89,12 @@ export class McpAuthStore {
     try {
       const raw = fs.readFileSync(this.authPath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<StoredAuth>;
+      // R3 · G-1：解密 token（落盘是 tokenEnc，内存是明文 token）
+      const r = decryptSecretsInPlace(parsed, MCP_SECRET_PATHS);
+      if (r.failed > 0) {
+        // 换了用户 / 机器 → 旧 token 解不开，直接作废，ensureToken 会重新生成
+        parsed.token = undefined;
+      }
       const d = defaultStoredAuth();
       const allowed = Array.isArray(parsed.allowed)
         ? (parsed.allowed.filter((x) => x === 'readonly' || x === 'mutating' || x === 'config') as ToolPermission[])
@@ -102,7 +116,10 @@ export class McpAuthStore {
     this.stored = { ...this.stored, ...next };
     try {
       fs.mkdirSync(this.userDataDir, { recursive: true });
-      fs.writeFileSync(this.authPath, JSON.stringify(this.stored, null, 2), 'utf8');
+      // R3 · G-1：写盘前加密 token（深拷贝，内存态保持明文）
+      const copy = JSON.parse(JSON.stringify(this.stored)) as StoredAuth;
+      encryptSecretsInPlace(copy, MCP_SECRET_PATHS);
+      fs.writeFileSync(this.authPath, JSON.stringify(copy, null, 2), 'utf8');
     } catch {
       /* 落盘失败不阻塞运行，内存态仍然生效 */
     }

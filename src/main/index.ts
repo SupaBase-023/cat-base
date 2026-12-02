@@ -30,6 +30,7 @@ import { initAppFrameworkInstances } from './app-framework-instances';
 import { setBundleUserData } from './config-transfer';
 import { ensureUserDataDir } from './userdata-migrate';
 import { mcpService } from './mcp-service';
+import { migrateSecrets } from './secret-migrate';
 import { startStdioServer } from './mcp-stdio';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
@@ -59,6 +60,18 @@ function bootstrap(): void {
    * 必须早于任何 `app.getPath('userData')` 的实际使用 —— 否则用户会看到配置全没了。
    */
   ensureUserDataDir();
+
+  /**
+   * R3 · G-1：凭据迁移（明文 → safeStorage 密文）。
+   *
+   * 必须在各模块 init **之前**跑 —— init 会读盘解密，迁移要先把明文转成密文。
+   * 幂等：已迁移过的文件扫不到明文，直接跳过。
+   */
+  try {
+    migrateSecrets(app.getPath('userData'));
+  } catch (err) {
+    logWarn(`凭据迁移失败（不影响启动）：${(err as Error).message}`);
+  }
 
   if (!app.requestSingleInstanceLock()) {
     logWarn('已有 SnowCatQQ Desktop 实例，本实例退出');

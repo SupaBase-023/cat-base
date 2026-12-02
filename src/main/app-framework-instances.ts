@@ -19,6 +19,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { AppFrameworkId } from '../shared/types';
 import { APP_FRAMEWORKS, appFrameworkSpec, detectFrameworkAt } from './app-frameworks';
+import { decryptSecretsInPlace, encryptSecretsInPlace } from './secret-store';
+import { logWarn } from './log-tail';
 
 export type InstanceState = 'stopped' | 'starting' | 'running' | 'error';
 
@@ -57,6 +59,13 @@ function logDir(): string {
   return path.join(baseDir, 'app-framework-logs');
 }
 
+/**
+ * app-frameworks.json 里的凭据字段路径（根是 items 数组）。
+ *
+ * 唯一的是 `current.token` —— 应用端框架对接用的 OneBot 连接 token。
+ */
+const FRAMEWORK_SECRET_PATHS = ['$[].current.token'];
+
 export function initAppFrameworkInstances(userDataDir: string): void {
   baseDir = userDataDir;
   try {
@@ -67,6 +76,11 @@ export function initAppFrameworkInstances(userDataDir: string): void {
     };
   } catch {
     store = { version: 1, items: [] };
+  }
+  // R3 · G-1：解密落盘态的密文，内存态统一是明文 token
+  const r = decryptSecretsInPlace(store.items, FRAMEWORK_SECRET_PATHS);
+  if (r.failed > 0) {
+    logWarn(`${r.failed} 个框架对接 token 解密失败，请重新填写`);
   }
   // 进程是我们自己拉起的，应用重启后它们已经没了 → 状态回落成 stopped
   for (const it of store.items) {
@@ -80,7 +94,10 @@ export function initAppFrameworkInstances(userDataDir: string): void {
 function persist(): void {
   try {
     fs.mkdirSync(baseDir, { recursive: true });
-    fs.writeFileSync(storeFile(), `${JSON.stringify(store, null, 2)}\n`, 'utf8');
+    // R3 · G-1：写盘前加密（深拷贝，内存态保持明文）
+    const copy = JSON.parse(JSON.stringify(store)) as Store;
+    encryptSecretsInPlace(copy.items, FRAMEWORK_SECRET_PATHS);
+    fs.writeFileSync(storeFile(), `${JSON.stringify(copy, null, 2)}\n`, 'utf8');
   } catch { /* 存不了也不影响本次操作 */ }
 }
 

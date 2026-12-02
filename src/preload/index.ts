@@ -248,7 +248,10 @@ const api: ShellApi = {
   mcpRotateToken: () => invoke('mcp:rotateToken'),
   mcpAudit: (limit) => invoke('mcp:audit', limit),
   mcpClearAudit: () => invoke('mcp:clearAudit'),
-  mcpExportClientConfig: () => invoke('mcp:exportClientConfig')
+  mcpExportClientConfig: () => invoke('mcp:exportClientConfig'),
+
+  /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
+  secretStatus: () => invoke('secret:status')
 };
 
 contextBridge.exposeInMainWorld('shellApi', api);
