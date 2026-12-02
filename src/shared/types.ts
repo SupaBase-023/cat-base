@@ -162,10 +162,35 @@ export interface AppConfig {
   searchRoots: string[];
   /** 内核默认端口起点提示（可改）；真实端口一律由实例动态解析 */
   portStartHint: number;
+  /**
+   * R3 · G-2：本地 Bot 掉线监控。
+   *
+   * 默认**关闭** —— 它会周期性探测 WebUI 并可能对外发 webhook，
+   * 该由用户显式开启。
+   */
+  localWatch?: LocalWatchSettings;
   windowBounds: {
     console: WindowBounds | null;
     webui: WindowBounds | null;
   };
+}
+
+/** R3 · G-2：本地掉线监控设置。 */
+export interface LocalWatchSettings {
+  /** 总开关 */
+  enabled: boolean;
+  /** webhook 地址（空 = 只走桌面通知） */
+  webhook: string;
+  /** webhook 的 Bearer 密钥（**加密存储**，不外传） */
+  webhookSecret: string;
+  /** 探测间隔（秒） */
+  intervalSec: number;
+  /** 掉线通知的最小间隔（秒），0 = 不防抖 */
+  debounceSec: number;
+  /** 掉线后恢复时是否也通知 */
+  notifyRecovered: boolean;
+  /** 是否弹桌面通知 */
+  desktopNotify: boolean;
 }
 
 /** 主进程交给渲染进程的完整配置快照。 */
@@ -849,6 +874,33 @@ export interface ShellApi {
   mcpExportClientConfig(): Promise<{ path: string; content: string }>;
   /** R3 · G-1：凭据加密状态。 */
   secretStatus(): Promise<SecretStatus>;
+
+  /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
+  /** 监控快照（各 Bot 的当前状态、上次投递结果）。 */
+  localWatchState(): Promise<LocalWatchSnapshot>;
+  /** 当前设置。 */
+  localWatchSettings(): Promise<LocalWatchSettings>;
+  /** 更新设置（会落盘并按需启停监控）。 */
+  localWatchUpdate(patch: Partial<LocalWatchSettings>): Promise<{ settings: LocalWatchSettings; state: LocalWatchSnapshot }>;
+  /** 立刻跑一轮探测。 */
+  localWatchCheckNow(): Promise<LocalWatchSnapshot>;
+  /** 测试 webhook 能不能通。 */
+  localWatchTestWebhook(url: string, secret: string): Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** R3 · G-2：监控快照。 */
+export interface LocalWatchSnapshot {
+  running: boolean;
+  lastRunAt: number;
+  bots: Record<string, LocalBotState>;
+  lastDelivery?: { at: number; event: 'offline' | 'recovered'; bot: string; ok: boolean; detail?: string };
+}
+
+/** R3 · G-2：单个 Bot 的监控状态。 */
+export interface LocalBotState {
+  proc: 'UP' | 'DOWN';
+  login: 'LOGGED_IN' | 'LOGGED_OUT' | 'UNKNOWN';
+  lastNotifyAt: number;
 }
 
 /** 凭据存储状态（R3 · G-1）。 */

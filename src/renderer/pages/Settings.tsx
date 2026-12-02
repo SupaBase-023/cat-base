@@ -9,6 +9,7 @@ import type { Route } from '../App';
 import { Card, PageHead, Switch, fmtTime } from '../ui';
 import { McpPanel } from '../components/McpPanel';
 import { SecretPanel } from '../components/SecretPanel';
+import { LocalWatchPanel } from '../components/LocalWatchPanel';
 
 interface Props {
   cfg: ConfigBundle | null;
@@ -22,7 +23,7 @@ interface Props {
   onGo: (r: Route) => void;
 }
 
-const TABS = ['外观', '窗口', '运行', '监控', '更新', '通知', 'AI 调用', '凭据', '日志', '数据', '关于'];
+const TABS = ['外观', '窗口', '运行', '监控', '更新', '通知', 'AI 调用', '掉线监控', '凭据', '日志', '数据', '关于'];
 
 function Group({ title, desc, children }: { title: string; desc?: string; children: ReactNode }): JSX.Element {
   return (
@@ -408,6 +409,9 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
 
       {activeTab === 'AI 调用' ? (
         <McpPanel onToast={onToast} />
+      ) : null}
+      {activeTab === '掉线监控' ? (
+        <LocalWatchPanel onToast={onToast} />
       ) : null}
       {activeTab === '凭据' ? (
         <SecretPanel onToast={onToast} />

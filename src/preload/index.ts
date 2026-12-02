@@ -251,7 +251,14 @@ const api: ShellApi = {
   mcpExportClientConfig: () => invoke('mcp:exportClientConfig'),
 
   /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
-  secretStatus: () => invoke('secret:status')
+  secretStatus: () => invoke('secret:status'),
+
+  /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
+  localWatchState: () => invoke('localWatch:state'),
+  localWatchSettings: () => invoke('localWatch:settings'),
+  localWatchUpdate: (patch) => invoke('localWatch:update', patch),
+  localWatchCheckNow: () => invoke('localWatch:checkNow'),
+  localWatchTestWebhook: (url, secret) => invoke('localWatch:testWebhook', url, secret)
 };
 
 contextBridge.exposeInMainWorld('shellApi', api);

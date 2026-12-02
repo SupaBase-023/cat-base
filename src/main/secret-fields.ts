@@ -52,6 +52,10 @@ export const SECRET_FILES: SecretFileSpec[] = [
   {
     file: 'mcp-auth.json',
     paths: ['$.token']
+  },
+  {
+    file: 'config.json',
+    paths: ['$.settings.localWatch.webhookSecret']
   }
 ];
 

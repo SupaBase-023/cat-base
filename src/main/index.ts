@@ -31,6 +31,7 @@ import { setBundleUserData } from './config-transfer';
 import { ensureUserDataDir } from './userdata-migrate';
 import { mcpService } from './mcp-service';
 import { migrateSecrets } from './secret-migrate';
+import { localWatch } from './local-watch';
 import { startStdioServer } from './mcp-stdio';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
@@ -100,6 +101,19 @@ function bootstrap(): void {
   initAppFrameworkInstances(app.getPath('userData'));
   initScreenshots(app.getPath('userData'));
   initAppUpdate(app.getPath('userData'));
+  /**
+   * R3 · G-2：本地 Bot 掉线监控。
+   *
+   * 默认关闭；用户开了之后才启动轮询。
+   * 状态跨重启保留在 `local-watch-state.json`，避免重启后把上次的离线当成新边沿。
+   */
+  localWatch.init(app.getPath('userData'));
+  const lwSettings = getBundle().settings.localWatch;
+  if (lwSettings?.enabled) {
+    void localWatch.apply(lwSettings).then(() => {
+      logInfo('本地掉线监控已启用');
+    });
+  }
   /**
    * R1：MCP 服务。
    *
@@ -287,6 +301,8 @@ function bootstrap(): void {
     stopV3();
     // R1：MCP HTTP 监听要主动收掉，否则进程退不干净
     void mcpService.stop();
+    // R3 · G-2：本地掉线监控的定时器也要收掉
+    localWatch.stop();
     clearAllTimers();
     // Bot 内核是本应用拉起的 QQ 进程树，退出时必须主动收拾（挂到托盘不退出，不触发这里）。
     stopAllBots();

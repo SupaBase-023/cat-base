@@ -1,9 +1,12 @@
 import { mcpService } from './mcp-service';
 import { countEncryptedSecrets, findSecretSlots, getSecretWarnings, isSecretStorageAvailable } from './secret-store';
 import { SECRET_FILES } from './secret-fields';
+import { localWatch, postWebhook, DEFAULT_LOCAL_WATCH } from './local-watch';
+import type { LocalWatchSettings } from '../shared/types';
 import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   ActionName, AppConfig, ConfigBundle, Instance, Profile, RemoteInput, RemoteWatchInstallInput,
@@ -916,6 +919,39 @@ export function registerIpc(): void {
   ipcMain.handle('mcp:audit', (_e, limit?: number) => mcpService.recentAudit(limit ?? 200));
   ipcMain.handle('mcp:clearAudit', () => mcpService.clearAudit());
   ipcMain.handle('mcp:exportClientConfig', () => mcpService.exportClientConfig());
+
+  /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
+  ipcMain.handle('localWatch:state', () => localWatch.snapshot());
+  ipcMain.handle('localWatch:settings', () => getBundle().settings.localWatch ?? { ...DEFAULT_LOCAL_WATCH });
+  ipcMain.handle('localWatch:update', async (_e, patch: unknown) => {
+    const cur = getBundle().settings.localWatch ?? { ...DEFAULT_LOCAL_WATCH };
+    const merged = { ...cur, ...((patch ?? {}) as Partial<LocalWatchSettings>) };
+    // 设置本身落 config.json（secret 会被加密）
+    saveSettings({ localWatch: merged });
+    // 同步给监控器（可能启停）
+    await localWatch.apply(merged);
+    return { settings: merged, state: localWatch.snapshot() };
+  });
+  /** 立刻跑一轮（用户点「立即检测」用）。 */
+  ipcMain.handle('localWatch:checkNow', async () => {
+    await localWatch.tick();
+    return localWatch.snapshot();
+  });
+  /** 测试 webhook 能不能通（不发真实事件）。 */
+  ipcMain.handle('localWatch:testWebhook', async (_e, url: unknown, secret: unknown) => {
+    const target = typeof url === 'string' ? url.trim() : '';
+    if (!target) return { ok: false, reason: 'webhook 地址为空' };
+    const body = JSON.stringify({
+      event: 'test',
+      time: new Date().toISOString(),
+      host: os.hostname(),
+      source: 'local-watch',
+      target: 'SnowCatQQ Desktop',
+      message: '这是一条来自 SnowCatQQ Desktop 的测试通知'
+    });
+    const ok = await postWebhook(target, typeof secret === 'string' ? secret : '', body);
+    return { ok, reason: ok ? undefined : '投递失败（地址不通、超时或返回非 2xx）' };
+  });
 
   /* ---------------------- R3 · G-1：凭据加密状态 ---------------------- */
   /**

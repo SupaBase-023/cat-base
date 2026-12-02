@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { decryptSecretsInPlace, encryptSecretsInPlace } from './secret-store';
 import path from 'node:path';
 import type {
   AppConfig, ConfigBundle, Instance, LaunchType, Profile, PortSource, DiscoverySource
@@ -34,6 +35,16 @@ const defaultSettings = (): AppConfig => ({
   activeView: 'console',
   searchRoots: [],
   portStartHint: 6099, // 仅作为发现起点提示；真实端口一律由实例动态解析
+  // R3 · G-2：本地掉线监控默认关闭 —— 它会周期性探测 WebUI 并可能对外发 webhook
+  localWatch: {
+    enabled: false,
+    webhook: '',
+    webhookSecret: '',
+    intervalSec: 20,
+    debounceSec: 300,
+    notifyRecovered: false,
+    desktopNotify: true
+  },
   windowBounds: {
     console: { x: -1, y: -1, width: 900, height: 620 },
     webui: { x: -1, y: -1, width: 1200, height: 800 }
@@ -189,6 +200,17 @@ function sanitizeSettings(raw: Partial<AppConfig>, base: AppConfig): AppConfig {
   out.searchRoots = Array.isArray(out.searchRoots) ? out.searchRoots.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
   const hint = normalizePort(out.portStartHint);
   out.portStartHint = hint ?? 6099;
+  // R3 · G-2：本地掉线监控设置的类型收敛
+  const lw = out.localWatch;
+  out.localWatch = {
+    enabled: Boolean(lw?.enabled),
+    webhook: typeof lw?.webhook === 'string' ? lw.webhook.trim() : '',
+    webhookSecret: typeof lw?.webhookSecret === 'string' ? lw.webhookSecret : '',
+    intervalSec: Math.min(Math.max(Math.round(Number(lw?.intervalSec) || 20), 5), 3600),
+    debounceSec: Math.min(Math.max(Math.round(Number(lw?.debounceSec) || 0), 0), 86400),
+    notifyRecovered: Boolean(lw?.notifyRecovered),
+    desktopNotify: lw?.desktopNotify !== false
+  };
   for (const key of ['console', 'webui'] as const) {
     const b = out.windowBounds[key];
     if (!b || !Number.isFinite(b.width) || !Number.isFinite(b.height) || b.width < 400 || b.height < 300) {
@@ -281,6 +303,13 @@ export function initConfig(userDataDir?: string): void {
   }
   try {
     const parsed = JSON.parse(text) as Partial<Persisted>;
+    /**
+     * R3 · G-1：凭据解密。
+     *
+     * 落盘态是 `webhookSecretEnc`，内存态统一是明文 `webhookSecret`。
+     * 解不开（换用户/机器）→ 凭据按空处理，不让整个配置加载失败。
+     */
+    decryptSecretsInPlace(parsed, CONFIG_SECRET_PATHS);
     bundle = sanitizeBundle(parsed);
     activeBotId = bundle.activeBotId ?? null;
     migrated = parsed.migrated === true;
@@ -289,6 +318,9 @@ export function initConfig(userDataDir?: string): void {
     bundle = sanitizeBundle({});
   }
 }
+
+/** config.json 里的凭据字段路径。 */
+const CONFIG_SECRET_PATHS = ['$.settings.localWatch.webhookSecret'];
 
 function persist(next: ConfigBundle): ConfigBundle {
   const payload: Persisted = {
@@ -301,7 +333,10 @@ function persist(next: ConfigBundle): ConfigBundle {
     activeBotId,
     migrated
   };
-  writeUtf8Atomic(configPath, JSON.stringify(payload, null, 2));
+  // R3 · G-1：写盘前加密凭据（深拷贝，内存态保持明文）
+  const out = JSON.parse(JSON.stringify(payload)) as Persisted;
+  encryptSecretsInPlace(out, CONFIG_SECRET_PATHS);
+  writeUtf8Atomic(configPath, JSON.stringify(out, null, 2));
   configChangeListener?.(clone());
   return next;
 }
