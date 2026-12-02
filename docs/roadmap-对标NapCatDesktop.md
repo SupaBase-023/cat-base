@@ -112,6 +112,16 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 | **R3** | **体验对标审计**：按 docs/reference/napcat-desktop-features.md / ux-spec-v2.md / isual-spec-v2.md 逐项对比，产出差距清单并修 | ⬜ 待做 |
 
 
+
+#### R3 子节点清单
+
+- [x] R3-1 A 类：WebUI 14 路由白名单逐项比对 —— 完全一致，无缺无多
+- [x] R3-2 B 类：20 项桌面壳原生能力逐项核对（✅ 13 / ⚠️ 3 / ❌ 4）
+- [x] R3-3 交互规范核对（状态簇 4 格 / 自动发现非全屏 loading / 凭据不进界面 / 工具条顺序等）
+- [x] R3-4 视觉规范机械核对脚本 `scripts/audit-p2-17-visual-spec.mjs`（门禁 9 项 + 已知差距 14 项）
+- [x] R3-5 产出差距清单 G-1 ~ G-11（见 `docs/R3-体验对标审计.md`）
+- [ ] R3-6 **待裁决**：视觉体系（Mecha HUD vs Sakura Circuit）与信息架构（双视图 tab vs 侧栏单页）
+
 #### R1 子节点清单
 
 - [x] R1-1 MCP 协议内核（JSON-RPC 2.0 / initialize / notifications/initialized / ping / tools/list / tools/call / 版本协商 2024-11-05 · 2025-06-18 · 2025-11-25）
@@ -232,7 +242,7 @@ apcat-base（改了会在框架里新建重复平台）。
 > **P2 主线至此全部完成。**
 >
 > **R 系列（新一轮，由 docs/产品定位裁决-2026-12-02.md 裁决）**：
-> R0 产品改名 SnowCatQQ Desktop ✅ → R1 MCP 基座 + 分级授权 ✅ → R2 工具集全覆盖 ⬜ → R3 体验对标审计 ⬜
+> R0 产品改名 SnowCatQQ Desktop ✅ → R1 MCP 基座 + 分级授权 ✅ → R2 工具集全覆盖 ⬜ → R3 体验对标审计 ✅（差距清单已出，两处方向冲突待裁决）
 
 > ⚠️ **许可变更（2026-11-30）**：本项目 `LICENSE` 已由 MIT 改为 **GPL-3.0**。
 > 原因：对标对象 NapCatQQ-Desktop 的真实许可证就是 GPL-3.0（此前「无 LICENSE / 保留所有权利」的记录是误判，
