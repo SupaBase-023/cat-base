@@ -325,7 +325,7 @@ interface GithubRelease { tag_name: string; draft: boolean; prerelease: boolean;
 
 function httpGetJson<T>(url: string, timeoutMs = 12000): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'NapCat-Base', Accept: 'application/vnd.github+json' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'SnowCatQQ-Desktop', Accept: 'application/vnd.github+json' } }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
         reject(new Error(`HTTP ${res.statusCode}`));
@@ -491,7 +491,7 @@ function probeUrl(url: string, timeoutMs = 10000): Promise<{ ok: boolean; size: 
       resolve({ ok: false, size: 0, message: '地址格式不正确' });
       return;
     }
-    const req = mod.request(url, { method: 'HEAD', headers: { 'User-Agent': 'NapCat-Base' } }, (res) => {
+    const req = mod.request(url, { method: 'HEAD', headers: { 'User-Agent': 'SnowCatQQ-Desktop' } }, (res) => {
       const status = res.statusCode ?? 0;
       res.resume();
       if (status >= 200 && status < 400) {
@@ -741,7 +741,7 @@ async function downloadOnce(url: string, dest: string, onProgress: ProgressFn, r
     // `Accept: application/octet-stream` 才返回二进制，否则返回 JSON 元数据。
     const isAssetApi = /\/releases\/assets\//.test(url);
     const headers: Record<string, string> = {
-      'User-Agent': 'NapCat-Base',
+      'User-Agent': 'SnowCatQQ-Desktop',
       Accept: isAssetApi ? 'application/octet-stream' : '*/*'
     };
     if (have > 0) headers.Range = `bytes=${have}-`;

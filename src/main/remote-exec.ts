@@ -188,7 +188,7 @@ export function logConnect(profile: RemoteProfile, ok: boolean, detail = ''): vo
 /**
  * 远端能力自检（A4）：明确回答「这台电脑上远端功能到底能不能用、为什么不能用」。
  *
- * 容易误解的点：NapCat Base 用的是**内置 SSH 客户端**（ssh2）直连服务器，
+ * 容易误解的点：SnowCatQQ Desktop 用的是**内置 SSH 客户端**（ssh2）直连服务器，
  * 本机不需要安装 OpenSSH 服务、也不需要 ssh.exe。反过来，如果内置客户端加载失败
  * （例如依赖被裁掉），远端功能必须直接判定不可用并说明原因，而不是让用户连半天才失败。
  */

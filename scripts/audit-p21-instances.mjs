@@ -100,7 +100,7 @@ await check('A10 新建 Karin 实例成功', () => {
 });
 await check('A11 Karin 不生成假配置（只有说明文件）', () => {
   const files = fs.readdirSync(kr.instance.root);
-  assert.deepEqual(files, ['README-NapCatBase.txt'], `实际: ${files.join(',')}`);
+  assert.deepEqual(files, ['README-SnowCatQQ-Desktop.txt'], `实际: ${files.join(',')}`);
 });
 await check('A12 未知框架名被拒绝', () => {
   const r = inst.createAppFrameworkInstance({ framework: 'nope-not-real', name: 'x', parentDir: path.join(TMP, 'work') });

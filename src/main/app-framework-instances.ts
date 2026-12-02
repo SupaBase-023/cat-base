@@ -256,8 +256,8 @@ function writeSkeleton(framework: AppFrameworkId, root: string): void {
     return;
   }
   // 其余框架不猜它们的结构，只留一个说明文件（免得生成一堆跑不起来的假文件）
-  fs.writeFileSync(path.join(root, 'README-NapCatBase.txt'), [
-    `这是 NapCat Base 为 ${appFrameworkSpec(framework)?.name ?? framework} 建的空实例目录。`,
+  fs.writeFileSync(path.join(root, 'README-SnowCatQQ-Desktop.txt'), [
+    `这是 SnowCatQQ Desktop 为 ${appFrameworkSpec(framework)?.name ?? framework} 建的空实例目录。`,
     '该框架的配置文件格式不固定，底座不自动生成（避免生成跑不起来的假配置）。',
     '请按官方文档把项目文件放进来，再用「导入」或「扫描」登记。',
     ''

@@ -60,7 +60,7 @@ export function TitleBar({ onSettings, unread = 0 }: { onSettings: () => void; u
   const api = window.shellApi;
   return (
     <header className="titlebar">
-      <span className="titlebar-title">NAPCAT BASE</span>
+      <span className="titlebar-title">SNOWCATQQ DESKTOP</span>
       <span className="titlebar-sub">桌面控制底座 · 多实例 / 多运行端</span>
       {unread > 0 ? (
         <span className="titlebar-unread" title={`${unread} 条未读消息`}>
@@ -173,7 +173,7 @@ export function AreaChart({ values, color, height = 128, max = 100 }: {
 
 export function Mascot(): JSX.Element {
   return (
-    <svg className="mascot" viewBox="0 0 220 220" role="img" aria-label="NapCat Base 吉祥物 · 粉毛机甲猫娘">
+    <svg className="mascot" viewBox="0 0 220 220" role="img" aria-label="SnowCatQQ Desktop 吉祥物 · 粉毛机甲猫娘">
       <defs>
         <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#ffe3ef" />

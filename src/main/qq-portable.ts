@@ -93,7 +93,7 @@ const QQ_PC_CONFIG = 'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_
 
 function httpsGetText(url: string, timeoutMs = 20000): Promise<string> {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'NapCat-Base', Accept: '*/*' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'SnowCatQQ-Desktop', Accept: '*/*' } }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
         reject(new Error(`HTTP ${res.statusCode}`));
@@ -386,7 +386,7 @@ export async function makePortableQQ(
     source: installer,
     qq_version: version,
     structure: 'OneKey-compatible portable',
-    note: '由 NapCat Base 便携化生成；注入件（winmm.dll / snowcat-boot.js）请用「组件」页的 SnowCat 运行端安装'
+    note: '由 SnowCatQQ-Desktop 便携化生成；注入件（winmm.dll / snowcat-boot.js）请用「组件」页的 SnowCat 运行端安装'
   };
   fs.writeFileSync(
     path.join(dest, 'snowcat-portable.json'),

@@ -1,11 +1,21 @@
-# NapCat Base · 通用桌面控制底座
+# SnowCatQQ Desktop
 
+> **产品定位以 [`docs/产品定位裁决-2026-12-02.md`](docs/产品定位裁决-2026-12-02.md) 为准（最高优先级）。**
 > **只想知道「现在能干什么、去哪点」→ 看 [`docs/现状.md`](docs/现状.md)（一页纸）。**
 > 本文件是技术说明；进度看 `docs/roadmap-对标NapCatDesktop.md`。
 
-一个**通用**的 NapCat 桌面外壳：Electron + React + TypeScript + Vite。它只负责「外壳」能力——多实例管理、自动发现、运行时选号、动态端口、内嵌完整 WebUI、托盘常驻与 Mecha HUD 视觉；内核功能一律交给 WebUI。
+**SnowCatQQ Desktop** 是给 SnowCat 做的桌面控制台，对标 [NapCatQQ-Desktop](https://gitcode.com/gh_mirrors/na/NapCatQQ-Desktop) 的操作体验。
 
-> **定位铁律**：这是底座，不是专用控制台。**不绑定任何 QQ 号，不绑定任何下游产品**。`SnowCat` 只是内置的一个 Profile 预设名称，可编辑、复制、删除；它不是主题，也不是默认账号。
+**四条支柱**（裁决，不可删、不可降格）：
+
+| # | 支柱 | 含义 |
+|---|---|---|
+| 1 | **产品身份 = SnowCatQQ Desktop** | 品牌 / 产物 / 文档 / User-Agent 统一；包名 `snowcatqq-desktop` |
+| 2 | **SnowCat 主打 + NapCat / SnowLuma 兼容补充** | 三种运行端可切；SnowCat 为推荐默认，另两个作为兼容选项，不删不弱化 |
+| 3 | **与 NapCatQQ-Desktop 一样的操作体验** | 验收基准 = `docs/reference/napcat-desktop-features.md` + `ux-spec-v2.md` + `visual-spec-v2.md` |
+| 4 | **AI 可直接调用操作它** | 桌面端自身暴露 MCP 工具集：只读诊断 / 实例操作 / OneBot 动作调试 / 改配置，全功能与调试 |
+
+Electron + React + TypeScript + Vite。它负责「外壳」能力——多实例管理、自动发现、运行时选号、动态端口、内嵌完整 WebUI、托盘常驻；内核功能一律交给 WebUI。
 
 > **许可**：本项目采用 **GPL-3.0**（见 [`LICENSE`](LICENSE)）。
 > 对标对象 [NapCatQQ-Desktop](https://gitcode.com/gh_mirrors/na/NapCatQQ-Desktop) 同样是 GPL-3.0 —— 本项目只参考其**架构与行为约束**，不复制其源码。

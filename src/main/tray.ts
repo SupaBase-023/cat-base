@@ -65,7 +65,7 @@ export function initTray(h: TrayHandlers, initial: StatusSnapshot): void {
   handlers = h;
   current = initial;
   tray = new Tray(icon('idle'));
-  tray.setToolTip('NapCat Base · 通用控制底座');
+  tray.setToolTip('SnowCatQQ Desktop · 桌面控制台');
   buildMenu();
   tray.on('click', () => h.showConsole());
   tray.on('double-click', () => h.showConsole());
@@ -81,7 +81,7 @@ export function updateTray(s: StatusSnapshot): void {
     : s.appState === 'stopping' ? '停止中…'
     : s.appState === 'discovering' ? '发现中…' : '就绪 · 未启动';
   const unreadPart = unreadCount > 0 ? ` · ${unreadCount} 条未读` : '';
-  tray.setToolTip(`NapCat Base · ${detail}${unreadPart}`);
+  tray.setToolTip(`SnowCatQQ Desktop · ${detail}${unreadPart}`);
   buildMenu();
 }
 

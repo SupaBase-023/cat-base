@@ -4,7 +4,7 @@
  * ## 部署形态与上游不同
  * ----------------------
  * 上游 NapCatQQ-Desktop 用 MSI 安装，更新 = 下载 MSI → `msiexec /passive` → UAC 提权 → 外部 helper 轮询版本 → 拉起。
- * 我们是**文件夹式分发**（`Q:\机器人\NapCat-Base-win-x64\resources\app.asar`），
+ * 我们是**文件夹式分发**（`Q:\机器人\SnowCatQQ-Desktop-win-x64\resources\app.asar`），
  * 所以更新 = **替换 app.asar**，不需要 MSI、不需要管理员权限。
  *
  * ## 沿用上游的关键行为（这些是踩过坑才有的）
@@ -48,7 +48,7 @@ const ALLOWED_HOSTS = ['github.com', 'objects.githubusercontent.com', 'raw.githu
  * 想改的话在「设置 → 更新 → 应用自身更新」里填自己的仓库即可（覆盖默认值）。
  */
 export const DEFAULT_UPDATE_SOURCE: UpdateSourceConfig = {
-  repo: 'SupaBase-023/cat-base',
+  repo: 'SupaBase-023/snowcatqq-desktop',
   assetPattern: 'win-x64'
 };
 
@@ -265,7 +265,7 @@ export function isTrustedUrl(u: string): boolean {
 
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'NapCat-Base', Accept: 'application/vnd.github+json' }
+    headers: { 'User-Agent': 'SnowCatQQ-Desktop', Accept: 'application/vnd.github+json' }
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();

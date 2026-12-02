@@ -28,6 +28,7 @@ import { initChat, chatEvents, chatAttachmentEvents, stopChatEvents, setBackgrou
 import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
 import { setBundleUserData } from './config-transfer';
+import { ensureUserDataDir } from './userdata-migrate';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
   cursorScreenSourceId, openCaptureOverlay
@@ -51,8 +52,14 @@ function switchView(view: 'console' | 'webui'): void {
 }
 
 function bootstrap(): void {
+  /**
+   * R0 产品改名：先确定 userData 目录（必要时把旧目录复制过来）。
+   * 必须早于任何 `app.getPath('userData')` 的实际使用 —— 否则用户会看到配置全没了。
+   */
+  ensureUserDataDir();
+
   if (!app.requestSingleInstanceLock()) {
-    logWarn('已有 NapCat Base 实例，本实例退出');
+    logWarn('已有 SnowCatQQ Desktop 实例，本实例退出');
     app.quit();
     return;
   }
@@ -61,7 +68,7 @@ function bootstrap(): void {
     showMainWindow();
   });
 
-  app.setAppUserModelId('com.napcat.base');
+  app.setAppUserModelId('com.snowcatqq.desktop');
   Menu.setApplicationMenu(null);
 
   initConfig();
@@ -239,7 +246,7 @@ function bootstrap(): void {
   }
   // 活动 Bot 必须是持久化的事实（而不是每次靠「取第一个」兜底），否则 Bot 顺序一变就换了人。
   pinActiveBot();
-  logInfo('NapCat Base 通用控制底座已启动');
+  logInfo('SnowCatQQ Desktop 桌面控制台已启动');
   const bundle = getBundle();
   logInfo(`Bot ${listBots().length} 个，Profile ${bundle.profiles.length} 组，端口随 Bot 档案解析`);
   for (const w of require('./config').getConfigWarnings() as string[]) logWarn(w);

@@ -101,7 +101,7 @@ export function buildWatchScript(dir: string): string {
   const root = dir.replace(/'/g, `'\\''`);
   return [
     '#!/usr/bin/env bash',
-    '# NapCat Base 远端常驻监控（由桌面端生成）',
+    '# SnowCatQQ Desktop 远端常驻监控（由桌面端生成）',
     '# 两层探活：',
     '#   进程层 —— 进程 / 容器 / 端口，回答「内核还在不在」',
     '#   账号层 —— WebUI 登录态，回答「QQ 是不是真的还在线」（P2-13）',
@@ -374,7 +374,7 @@ export function buildWatchScript(dir: string): string {
 /** 生成配置文件（KEY=VALUE，纯函数）。 */
 export function buildWatchConfig(opts: WatchOptions): string {
   const lines = [
-    `# NapCat Base 远端监控配置（可手工改，改完下轮生效）`,
+    `# SnowCatQQ Desktop 远端监控配置（可手工改，改完下轮生效）`,
     `check=${opts.check}`,
     `interval=${Math.max(5, Math.round(opts.interval ?? 15))}`,
     `debounce=${Math.max(0, Math.round(opts.debounce ?? 0))}`,

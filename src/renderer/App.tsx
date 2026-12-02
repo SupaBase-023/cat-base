@@ -232,7 +232,7 @@ export function App(): JSX.Element {
           <div className="brand-mark">N</div>
           {!collapsed ? (
             <div className="brand-text">
-              <div className="brand-name">NapCat Base</div>
+              <div className="brand-name">SnowCatQQ Desktop</div>
               <div className="brand-sub">v{info?.version ?? '3.0.0'} · 桌面控制底座</div>
             </div>
           ) : null}

@@ -1,7 +1,7 @@
 {
-  "name": "napcat-base",
+  "name": "snowcatqq-desktop",
   "version": "1.5.0",
-  "description": "NapCat Base - 通用 NapCat 桌面控制底座（Electron + React + TypeScript）",
+  "description": "SnowCatQQ Desktop - SnowCat 的桌面控制台，对标 NapCatQQ-Desktop（Electron + React + TypeScript）",
   "author": "NapCat Base Contributors",
   "license": "GPL-3.0",
   "private": true,

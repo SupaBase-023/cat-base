@@ -12,7 +12,7 @@
  *   5. 打印 sha256 供核对。
  *
  * 约定：
- *   - target 默认 = Q:/机器人/NapCat-Base-win-x64（可用 --target 覆盖）；
+ *   - target 默认 = Q:/机器人/SnowCatQQ-Desktop-win-x64（可用 --target 覆盖）；
  *   - label 默认 = P1（备份文件标签，可用 --label 覆盖，避免各期备份互相覆盖）；
  *   - 打包前必须先 `npm run build`，否则 dist 是旧的。
  *
@@ -40,7 +40,7 @@ const argVal = (flag, fallback) => {
   const i = args.indexOf(flag);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const TARGET = argVal('--target', 'Q:/机器人/NapCat-Base-win-x64');
+const TARGET = argVal('--target', 'Q:/机器人/SnowCatQQ-Desktop-win-x64');
 const LABEL = argVal('--label', 'P1');
 
 const asarBin = path.resolve(project, 'node_modules', '.bin', process.platform === 'win32' ? 'asar.cmd' : 'asar');

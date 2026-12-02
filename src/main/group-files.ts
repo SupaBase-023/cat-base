@@ -425,7 +425,7 @@ export async function groupFilesDownload(
 function downloadToFile(url: string, target: string, redirects = 5): Promise<number> {
   return new Promise((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http;
-    const req = mod.request(url, { method: 'GET', headers: { 'User-Agent': 'NapCat-Base/1.0' } }, (res: IncomingMessage) => {
+    const req = mod.request(url, { method: 'GET', headers: { 'User-Agent': 'SnowCatQQ-Desktop/1.0' } }, (res: IncomingMessage) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
         res.resume();

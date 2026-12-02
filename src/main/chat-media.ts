@@ -473,7 +473,7 @@ function downloadTo(
     }
 
     const options: http.RequestOptions = {
-      headers: { 'User-Agent': 'NapCat-Base', Accept: '*/*' }
+      headers: { 'User-Agent': 'SnowCatQQ-Desktop', Accept: '*/*' }
     };
     const onRes = (res: http.IncomingMessage): void => {
       const status = res.statusCode ?? 0;

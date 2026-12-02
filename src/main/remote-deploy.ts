@@ -123,7 +123,7 @@ export interface DeployContext {
 export function startScript(command: string): string {
   return [
     '#!/usr/bin/env bash',
-    '# 由 NapCat Base 生成：进入运行目录、启动内核、记录 PID',
+    '# 由 SnowCatQQ Desktop 生成：进入运行目录、启动内核、记录 PID',
     'cd "$(dirname "$0")" || exit 1',
     'PIDFILE="napcat-base.pid"',
     'if [ -f "$PIDFILE" ]; then',

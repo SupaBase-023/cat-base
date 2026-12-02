@@ -128,7 +128,7 @@ export async function confirmExit(): Promise<boolean> {
   const reason = isPending() ? '当前正在启停，退出将中断操作' : '当前有实例在运行，退出将中断服务';
   const r = await dialog.showMessageBox(mainWindow, {
     type: 'question',
-    title: '退出 NapCat Base',
+    title: '退出 SnowCatQQ Desktop',
     message: `${reason}。是否继续？`,
     buttons: ['取消', '退出'],
     defaultId: 0,
