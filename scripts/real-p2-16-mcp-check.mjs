@@ -82,10 +82,12 @@ let child = null;
 /**
  * 必须清掉 ELECTRON_RUN_AS_NODE。
  *
- * 这台机器上它是**用户级持久化环境变量**（值为 1），
- * 一旦带着它启动，Electron 会退化成纯 Node 进程：
+ * 带这个变量启动，Electron 会退化成纯 Node 进程：
  * `app` 是 undefined，窗口不出现，进程静默退出。
- * 这不是应用的问题，但会让人误以为应用坏了。
+ *
+ * 注意：这台机器上它是**当前 shell 继承**的，不是系统级持久变量
+ * （用户级 / 机器级都是空的），所以用户从资源管理器双击启动不受影响。
+ * 这里清掉只是为了让脚本能正常驱动应用。
  */
 const appEnv = { ...process.env };
 delete appEnv.ELECTRON_RUN_AS_NODE;
