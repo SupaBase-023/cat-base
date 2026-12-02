@@ -545,22 +545,33 @@ export function addProfile(input: {
 }
 
 export function updateProfile(key: string, patch: Partial<Profile>): ConfigBundle {
+  /**
+   * R3 · G-10：内置 Profile **只读**（ux-spec §1.4「内置预设只读」）。
+   *
+   * 不只靠界面禁用 —— 用户可以直接调 IPC，主进程必须自己拦。
+   * 内置 Profile 是出厂预设，改了会让「恢复默认」失去意义。
+   */
+  if (bundle.profiles.find((p) => p.key === key)?.builtin) {
+    return clone();
+  }
   bundle = {
     ...bundle,
     profiles: bundle.profiles.map((p) => p.key === key
       ? {
-          ...p,
-          name: typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim() : p.name,
-          description: patch.description !== undefined ? String(patch.description) : p.description,
-          instanceIds: Array.isArray(patch.instanceIds) ? patch.instanceIds : p.instanceIds,
-          botIds: Array.isArray(patch.botIds) ? patch.botIds : p.botIds
-        }
+        ...p,
+        name: typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim() : p.name,
+        description: patch.description !== undefined ? String(patch.description) : p.description,
+        instanceIds: Array.isArray(patch.instanceIds) ? patch.instanceIds : p.instanceIds,
+        botIds: Array.isArray(patch.botIds) ? patch.botIds : p.botIds
+      }
       : p)
-  };
-  return persist(clone());
-}
+    };
+    return persist(clone());
+  }
 
 export function removeProfile(key: string): ConfigBundle {
+  // R3 · G-10：内置 Profile 不可删除（同上，主进程兜底）
+  if (bundle.profiles.find((p) => p.key === key)?.builtin) return clone();
   const remaining = bundle.profiles.filter((p) => p.key !== key);
   if (remaining.length === bundle.profiles.length) return clone();
   const profiles = remaining.length > 0 ? remaining : builtinPreset().profiles;

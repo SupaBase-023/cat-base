@@ -80,8 +80,17 @@ export function App(): JSX.Element {
 
   const pushToast = useCallback((text: string, kind: 'ok' | 'err' | 'info' = 'ok') => {
     const id = `toast-${++toastSeq.current}`;
-    setToasts((prev) => [...prev.slice(-3), { id, text, kind }]);
-    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3600);
+    /**
+     * R3 · G-5：Toast 规范（ux-spec §1.3）
+     * - **最多 1 条**：新的顶掉旧的
+     * - **底部居中**（样式在 styles.css 的 .toasts）
+     * - **3s 自动消失；错误 5s**（错误要多留时间让人读完）
+     */
+    setToasts([{ id, text, kind }]);
+    window.setTimeout(
+      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
+      kind === 'err' ? 5000 : 3000
+    );
   }, []);
 
   const refreshComponents = useCallback(() => {

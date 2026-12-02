@@ -570,6 +570,18 @@ button { -webkit-tap-highlight-color: transparent; }
 .log-line { color: var(--text-2); } .log-line .t { color: var(--text-3); }
 .log-line.err { color: var(--danger); } .log-line.warn { color: var(--warn); }
 
+/* R3 · G-11：日志区三列 Grid（ux-spec §1.3：时间戳 64 / 等级 52 / 正文 flex）
+   + 仅 WARN/ERROR 着色（同规范；也满足 visual-spec-v2 §7 #15「长读疲劳」） */
+.log-row {
+  display: grid; grid-template-columns: 64px 52px minmax(0, 1fr);
+  gap: 8px; align-items: baseline; padding: 1px 0;
+}
+.log-row .log-time { color: var(--text-3); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.log-row .log-level { color: var(--text-3); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.log-row .log-text { color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
+.log-row.lvl-WARN .log-level, .log-row.lvl-WARN .log-text { color: var(--warn); }
+.log-row.lvl-ERROR .log-level, .log-row.lvl-ERROR .log-text { color: var(--danger); }
+
 /* ============================== 组件管理 ================================= */
 .section { margin-top: 26px; }
 .section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; flex-wrap: wrap; }
@@ -635,12 +647,16 @@ button { -webkit-tap-highlight-color: transparent; }
 
 /* ================================= 弹窗 ================================= */
 .modal {
-  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 51;
-  width: 540px; max-width: 92vw; max-height: 86vh; overflow: auto;
-  background: linear-gradient(180deg, var(--panel), var(--panel-2));
-  border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--shadow-lg), var(--inset-top);
-  animation: popIn .24s cubic-bezier(.2,.8,.2,1);
-}
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 51;
+    /* R3 · G-6：ux-spec §1.1 规定设置模态 560px（原 540px） */
+    width: 560px; max-width: 92vw; max-height: 86vh; overflow: auto;
+    background: linear-gradient(180deg, var(--panel), var(--panel-2));
+    border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--shadow-lg), var(--inset-top);
+    animation: popIn .24s cubic-bezier(.2,.8,.2,1);
+    }
+/* R3 · G-6：ux-spec §1.1 规定运行时选号模态 480×360 */
+.modal.narrow { width: 480px; height: 360px; max-height: 86vh; display: flex; flex-direction: column; }
+.modal.narrow .modal-body { flex: 1; min-height: 0; overflow: auto; }
 @keyframes popIn { from { transform: translate(-50%, -46%) scale(.97); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
 .modal-head { padding: 19px 20px 8px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .modal-heading { min-width: 0; }
@@ -651,7 +667,12 @@ button { -webkit-tap-highlight-color: transparent; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 
 /* ================================= Toast ================================= */
-.toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 60; max-width: calc(100vw - 40px); }
+/* R3 · G-5：Toast 底部居中（ux-spec §1.3）—— 原为右下角 */
+.toasts {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  z-index: 60; max-width: calc(100vw - 40px);
+}
 .toast {
   min-width: 226px; max-width: 380px; padding: 12px 15px; font-size: 12.5px;
   background: linear-gradient(180deg, var(--panel), var(--panel-2)); border: 1px solid var(--line-2);
@@ -675,6 +696,15 @@ button { -webkit-tap-highlight-color: transparent; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: copy; border-radius: var(--r-sm);
 }
 .webui-toolbar .url:hover { border-color: var(--accent-line); color: var(--text); }
+/* R3 · B1：14 页快捷入口（features §4.3 工具条第六项控件） */
+.webui-route-select {
+  height: 30px; max-width: 148px; padding: 0 8px; background: var(--panel);
+  border: 1px solid var(--line); color: var(--text-2); font-size: 12px;
+  border-radius: var(--r-sm); cursor: pointer; appearance: none;
+}
+.webui-route-select:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text); }
+.webui-route-select:disabled { opacity: .5; cursor: default; }
+.webui-route-select option { background: var(--panel); color: var(--text); }
 .webui-frame { flex: 1; position: relative; background: var(--panel); }
 .webui-frame webview { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .webui-overlay {

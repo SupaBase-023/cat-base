@@ -45,9 +45,14 @@ export function ProfileManagerModal({
                 </button>
               )}
               <span className="profile-actions">
-                <button className="link-btn" onClick={() => { setEditing(p.key); setDraftName(p.name); }}>重命名</button>
+                {/* R3 · G-10：内置 Profile 只读 —— 禁止重命名 / 删除，可复制为自定义 */}
+                <button className="link-btn" disabled={p.builtin}
+                  title={p.builtin ? '内置预设不可重命名（可复制一份再改）' : undefined}
+                  onClick={() => { setEditing(p.key); setDraftName(p.name); }}>重命名</button>
                 <button className="link-btn" onClick={() => onDuplicate(p.key)}>复制</button>
-                <button className="link-btn" onClick={() => onRemove(p.key)} disabled={profiles.length <= 1}>删除</button>
+                <button className="link-btn" onClick={() => onRemove(p.key)}
+                  disabled={p.builtin || profiles.length <= 1}
+                  title={p.builtin ? '内置预设不可删除' : undefined}>删除</button>
                 {p.key !== activeProfileId ? <button className="link-btn" onClick={() => onSwitch(p.key)}>切换</button> : null}
               </span>
             </div>

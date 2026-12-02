@@ -785,6 +785,8 @@ export function registerIpc(): void {
   ipcMain.handle('webui:openLogin', () => { webui.openLoginPage(); return true; });
   ipcMain.handle('webui:info', () => webui.getWebUIInfo() as WebUIInfo);
   ipcMain.handle('webui:checkStatic', () => webui.checkStatic());
+  /** R3 · B1：14 页快捷入口（features §4.3 工具条的第六个控件）。 */
+  ipcMain.handle('webui:shortcuts', () => webui.webuiRouteShortcuts());
   ipcMain.handle('webui:totp', (_e, code: string) => webui.authenticate(webui.getWebUIInfo().route, true, code));
   ipcMain.handle('webui:dismissBlank', () => { webui.dismissBlank(); return true; });
 

@@ -61,6 +61,7 @@ const api: ShellApi = {
   webuiOpenLogin: () => invoke('webui:openLogin'),
   webuiGetInfo: () => invoke('webui:info'),
   webuiCheckStatic: () => invoke('webui:checkStatic'),
+  webuiShortcuts: () => invoke('webui:shortcuts'),
   webuiSubmitTotp: (code) => invoke('webui:totp', code),
   webuiDismissBlank: () => invoke('webui:dismissBlank'),
 

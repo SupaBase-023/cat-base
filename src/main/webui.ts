@@ -28,6 +28,53 @@ const ALLOWED_ROUTES = new Set([
   '/terminal', '/plugins', '/plugin_store', '/extension', '/about', '/qq_login', '/web_login'
 ]);
 
+/**
+ * 14 个内核页的中文名。
+ *
+ * ## 为什么放主进程
+ * `ALLOWED_ROUTES` 是**唯一**的路由白名单（导航拦截、deep link 都用它）。
+ * 快捷入口表如果放在渲染层，就会出现第二份路由名单 —— 两份不同步的话，
+ * 用户点到的入口可能被白名单拒掉。
+ * 所以：路由名单在主进程，中文名也放这儿，渲染层通过 IPC 取。
+ *
+ * ## 命名来源
+ * 与 `napcat-desktop-features.md:38` 记录的对方侧边栏菜单标签一致
+ * （关于我们 / 基础信息 / 实时调试 / 扩展页面 / 接口调试 / 插件商店 / 插件管理 /
+ *  文件管理 / 系统终端 / 系统配置 / 网络配置 / 雪猫日志 …）。
+ */
+const ROUTE_LABELS: Record<string, string> = {
+  '/': '总览',
+  '/network': '网络配置',
+  '/config': '系统配置',
+  '/logs': '雪猫日志',
+  '/debug/http': '接口调试',
+  '/debug/ws': '实时调试',
+  '/file_manager': '文件管理',
+  '/terminal': '系统终端',
+  '/plugins': '插件管理',
+  '/plugin_store': '插件商店',
+  '/extension': '扩展页面',
+  '/about': '关于我们',
+  '/qq_login': 'QQ 登录',
+  '/web_login': 'Web 登录'
+};
+
+/**
+ * 14 页快捷入口（features §4.3 工具条要求的第六个控件）。
+ *
+ * 按 features:216「14 页快捷入口已覆盖导航」的分组排：
+ * 核心 6（总览/网络/系统配置/日志/调试/文件）+ 登录 2 + 其余。
+ */
+export function webuiRouteShortcuts(): Array<{ route: string; label: string }> {
+  const order = [
+    '/', '/network', '/config', '/logs', '/debug/http', '/debug/ws', '/file_manager',
+    '/terminal', '/plugins', '/plugin_store', '/extension', '/about', '/qq_login', '/web_login'
+  ];
+  return order
+    .filter((r) => ALLOWED_ROUTES.has(r))
+    .map((route) => ({ route, label: ROUTE_LABELS[route] ?? route }));
+}
+
 let webContentsRef: WebContents | null = null;
 let info: WebUIInfo = {
   state: 'unready', message: '', route: '/', url: '', canGoBack: false, canGoForward: false

@@ -31,17 +31,51 @@ function safeBounds(view: 'console' | 'webui') {
   return { x, y, width, height };
 }
 
+/**
+ * 当前系统是否支持 Windows 11 的 Mica 材质。
+ *
+ * Mica 需要 DWM 的 Mica backdrop，Windows 11（build 22000+）才有。
+ * Windows 10 上强行设 `backgroundMaterial` 可能渲染异常，所以要判断。
+ *
+ * R3 · G-8：features:126 实测对方就有 Mica/Tabbed；裁决 §5 明确
+ * 「窗口材质与主题无强绑定，任何配色体系都能用 Mica」。
+ */
+function supportsMica(): boolean {
+  if (process.platform !== 'win32') return false;
+  // Windows 11 的系统版本号仍是 10.0.x，靠 build 号区分
+  const m = /^10\.0\.(\d+)/.exec(process.getSystemVersion());
+  if (!m) return false;
+  return Number(m[1]) >= 22000;
+}
+
 export function createMainWindow(): BrowserWindow {
   const cfg = getBundle().settings;
   activeView = cfg.activeView === 'webui' ? 'webui' : 'console';
   const bounds = safeBounds(activeView);
+  const mica = supportsMica();
   mainWindow = new BrowserWindow({
     ...bounds,
     minWidth: MIN_W,
     minHeight: MIN_H,
     frame: false,
     show: true,
-    backgroundColor: '#1B1F22',
+    /**
+     * 底色用**我们自己的深色底**（`--bg` = #0e1a22）。
+     *
+     * 原值 `#1B1F22` 是 visual-spec-v2 的 Mecha HUD 深金属灰 ——
+     * 那是 Phase 3 的残留，与当前 Sakura Circuit 体系对不上，
+     * 在 Mica 半透明底下会露出一块异色。
+     */
+    backgroundColor: '#0e1a22',
+    /**
+     * R3 · G-8：Windows 11 Mica 材质。
+     *
+     * `visualEffectState: 'active'` 让材质始终处于激活态
+     * （默认 followWindow 会在窗口失焦时变暗）。
+     */
+    ...(mica
+      ? { backgroundMaterial: 'mica' as const, visualEffectState: 'active' as const }
+      : {}),
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,
@@ -51,6 +85,16 @@ export function createMainWindow(): BrowserWindow {
       spellcheck: false
     }
   });
+
+  if (mica) {
+    // 材质生效前先把底色调成半透明，让 Mica 透出来
+    try {
+      mainWindow.setBackgroundColor('#00000000');
+    } catch {
+      /* 老版本 Electron 不支持透明底色 → 保留不透明底色 */
+    }
+    logInfo('已启用 Windows 11 Mica 窗口材质');
+  }
 
   mainWindow.loadFile(INDEX_HTML).catch((e) => {
     logInfo(`控制台页面加载失败：${(e as Error).message}`);

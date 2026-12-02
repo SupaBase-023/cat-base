@@ -878,6 +878,8 @@ export interface ShellApi {
   mcpAudit(limit?: number): Promise<McpAuditEntry[]>;
   /** 清空审计记录，返回清掉的文件数。 */
   mcpClearAudit(): Promise<number>;
+  /** 14 页快捷入口（R3 · B1）。 */
+  webuiShortcuts(): Promise<Array<{ route: string; label: string }>>;
   /** 导出给外部 MCP 客户端用的配置文件。 */
   mcpExportClientConfig(): Promise<{ path: string; content: string }>;
   /** R3 · G-1：凭据加密状态。 */
