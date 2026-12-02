@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types';
 import type { Route } from '../App';
 import { Card, PageHead, Switch, fmtTime } from '../ui';
+import { McpPanel } from '../components/McpPanel';
 
 interface Props {
   cfg: ConfigBundle | null;
@@ -20,7 +21,7 @@ interface Props {
   onGo: (r: Route) => void;
 }
 
-const TABS = ['外观', '窗口', '运行', '监控', '更新', '通知', '日志', '数据', '关于'];
+const TABS = ['外观', '窗口', '运行', '监控', '更新', '通知', 'AI 调用', '日志', '数据', '关于'];
 
 function Group({ title, desc, children }: { title: string; desc?: string; children: ReactNode }): JSX.Element {
   return (
@@ -404,6 +405,9 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
         </Group>
       ) : null}
 
+      {activeTab === 'AI 调用' ? (
+        <McpPanel onToast={onToast} />
+      ) : null}
       {activeTab === '日志' ? (
         <Group title="日志" desc="外壳日志与内核启动日志分开保存">
           <Row name="打开日志目录">
@@ -587,7 +591,7 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
       ) : null}
 
       {activeTab === '关于' ? (
-        <Group title="关于 NapCat Base">
+        <Group title="关于 SnowCatQQ Desktop">
           <Row name="版本"><span className="mono">v{info?.version ?? '—'}</span></Row>
           <Row name="运行环境"><span className="tiny faint mono">Electron {info?.electron} · Chromium {info?.chrome} · Node {info?.node}</span></Row>
           <Row name="当前 Bot"><span className="tiny faint">{status?.instances.find((i) => i.id === status.activeInstanceId)?.name ?? '还没有 Bot 档案'}</span></Row>

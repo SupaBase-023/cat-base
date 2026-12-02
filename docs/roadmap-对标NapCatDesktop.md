@@ -107,10 +107,21 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 | 节点 | 内容 | 状态 |
 |---|---|---|
 | **R0** | **产品改名 SnowCatQQ Desktop**（品牌 / 包名 / 产物目录 / Release 资产名 / User-Agent / 文档标题）+ 用户数据目录迁移 + 裁决固化 | ✅ 已交付（见 docs/R0-产品改名.md） |
-| **R1** | **AI 调用基座**：MCP Server + 分级授权（只读默认开 / 实例操作需确认 / 改配置显式授权）+ 操作审计落盘 | ⬜ 待做 |
+| **R1** | **AI 调用基座**：MCP Server + 分级授权（只读默认开 / 实例操作需确认 / 改配置显式授权）+ 操作审计落盘 | ✅ 已 |
 | **R2** | **AI 工具集覆盖全功能**：状态 / 日志 / 体检 / 接入点 + 启停 / 切端 / 登录入口 + OneBot 动作（扩 SnowCat 独门动作集）+ 配置读写 | ⬜ 待做 |
 | **R3** | **体验对标审计**：按 docs/reference/napcat-desktop-features.md / ux-spec-v2.md / isual-spec-v2.md 逐项对比，产出差距清单并修 | ⬜ 待做 |
 
+
+#### R1 子节点清单
+
+- [x] R1-1 MCP 协议内核（JSON-RPC 2.0 / initialize / notifications/initialized / ping / tools/list / tools/call / 版本协商 2024-11-05 · 2025-06-18 · 2025-11-25）
+- [x] R1-2 分级授权（readonly 默认开 / mutating 需确认 / config 需显式授权 / MCP 服务默认关）
+- [x] R1-3 操作审计落盘（JSONL 按天切分 / 参数二次脱敏 / 同步写不丢 / 滚动上限 8MB）
+- [x] R1-4 HTTP 传输（POST /mcp / 仅回环 / Bearer + 常量时间比较 / Origin 白名单挡跨站）
+- [x] R1-5 stdio 传输（Electron node 模式绕开 GUI 子系统无 stdout 的限制；config.ts / chat.ts 的 electron 依赖改惰性）
+- [x] R1-6 工具集基座 12 个（复用既有主进程能力，不重写）
+- [x] R1-7 设置页「AI 调用」（开关 / 授权级别 / token / 导出配置 / 审计列表）
+- [x] R1-8 验证（审计 86 项 + HTTP 真机 24 项 + stdio 真机 11 项；自动化总数 1521 PASS）
 #### R0 子节点清单
 
 - [x] R0-1 package.json 
@@ -221,7 +232,7 @@ apcat-base（改了会在框架里新建重复平台）。
 > **P2 主线至此全部完成。**
 >
 > **R 系列（新一轮，由 docs/产品定位裁决-2026-12-02.md 裁决）**：
-> R0 产品改名 SnowCatQQ Desktop ✅ → R1 MCP 基座 + 分级授权 ⬜ → R2 工具集全覆盖 ⬜ → R3 体验对标审计 ⬜
+> R0 产品改名 SnowCatQQ Desktop ✅ → R1 MCP 基座 + 分级授权 ✅ → R2 工具集全覆盖 ⬜ → R3 体验对标审计 ⬜
 
 > ⚠️ **许可变更（2026-11-30）**：本项目 `LICENSE` 已由 MIT 改为 **GPL-3.0**。
 > 原因：对标对象 NapCatQQ-Desktop 的真实许可证就是 GPL-3.0（此前「无 LICENSE / 保留所有权利」的记录是误判，
@@ -234,13 +245,15 @@ apcat-base（改了会在框架里新建重复平台）。
 
 接手时实测发现：本文此前记录的「P1 已交付」产物元数据**已被后续 4 轮迭代覆盖**，属于过时数据。现役交付物为：
 
-| 项 | 现役值（2026-12-02 实测，R0 打包后） | 旧文档值（已作废） |
+| 项 | 现役值（2026-12-02 实测，R1 打包后） | 旧文档值（已作废） |
 |---|---|---|
 | 路径 | `Q:\机器人\SnowCatQQ-Desktop-win-x64\resources\app.asar` | 同 |
-| 大小 | **11,438,660 B**（R0 打包后） | 7,361,555 B |
-| SHA256 | `BF3205F399E81222675D70BBEA64539769C4BF1AB86339396B9A994991CED6E9` | `c63e6cf3…b9874` |
+| 大小 | **11,550,664 B**（R1 打包后） | 7,361,555 B |
+| SHA256 | `D19787BD2EF0A568066BA639CF07CE6588159A6BA206BDAAC7E7AC3B277F8900` | `c63e6cf3…b9874` |
 | 渲染入口 | `index-rivM-m5n.js` | `index-CVYB7LV5.js` |
 
+> 历史：R1 打包前的现役产物是 11,438,660 B / sha `BF3205F3…ED6E9`，
+> 已备份为 `app.asar.bak-R1-20261202`（旧目录 `Q:\机器人\SnowCatQQ-Desktop-win-x64`）。
 > 历史：R0 打包前的现役产物是 11,431,351 B / sha `B623B7F3…304C0`，
 > 已备份为 `app.asar.bak-P2.15-20261201`（旧目录 `Q:\机器人\NapCat-Base-win-x64`）。
 > 历史：P2.15 打包前的现役产物是 11,403,284 B / sha `A0B71740…8C15`，

@@ -831,6 +831,68 @@ export interface ShellApi {
   groupFilesRename(botId: string, convKey: string, fileId: string, newName: string): Promise<ChatActionResult>;
   /** 删除群文件 / 目录。 */
   groupFilesDelete(botId: string, convId: string, fileId: string): Promise<ChatActionResult>;
+
+  /* ------------------------------ R1：MCP ------------------------------ */
+  /** MCP 服务当前状态。 */
+  mcpState(): Promise<McpServiceState>;
+  /** 更新 MCP 授权配置（授权级别 / 需确认 / 启用开关 / 端口）。 */
+  mcpUpdate(patch: Partial<McpAuthSettings>): Promise<McpServiceState>;
+  /** 取当前 Bearer token。 */
+  mcpToken(): Promise<string>;
+  /** 重新生成 Bearer token。 */
+  mcpRotateToken(): Promise<string>;
+  /** 最近的 AI 调用审计记录。 */
+  mcpAudit(limit?: number): Promise<McpAuditEntry[]>;
+  /** 清空审计记录，返回清掉的文件数。 */
+  mcpClearAudit(): Promise<number>;
+  /** 导出给外部 MCP 客户端用的配置文件。 */
+  mcpExportClientConfig(): Promise<{ path: string; content: string }>;
+}
+
+/* ============================ R1：MCP 模型 ============================ */
+
+/** 工具授权级别。 */
+export type McpPermission = 'readonly' | 'mutating' | 'config';
+
+/** MCP 服务状态（渲染层用）。 */
+export interface McpServiceState {
+  /** 用户是否开启了 MCP 服务 */
+  enabled: boolean;
+  /** HTTP 端点是否在跑 */
+  running: boolean;
+  port: number;
+  /** 固定 127.0.0.1 */
+  host: string;
+  /** 已授权的级别 */
+  allowed: McpPermission[];
+  /** 操作级是否每次都要确认 */
+  allowWithConfirm: boolean;
+  /** 工具数量统计 */
+  tools: { total: number; readonly: number; mutating: number; config: number };
+  /** token 是否已生成（不返回 token 本体） */
+  tokenSet: boolean;
+}
+
+/** 可修改的授权配置。 */
+export interface McpAuthSettings {
+  allowed: McpPermission[];
+  allowWithConfirm: boolean;
+  enabled: boolean;
+  port?: number;
+}
+
+/** 一条 AI 调用审计记录。 */
+export interface McpAuditEntry {
+  ts: number;
+  tool: string;
+  permission: McpPermission;
+  args: Record<string, unknown>;
+  allowed: boolean;
+  needsConfirm: boolean;
+  result?: string;
+  error?: string;
+  durationMs: number;
+  source: 'stdio' | 'http';
 }
 
 /* ============================ v3 扩展模型 ============================ */

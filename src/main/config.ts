@@ -1,4 +1,3 @@
-import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -239,8 +238,33 @@ export function newId(prefix = 'inst'): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-export function initConfig(): void {
-  configPath = path.join(app.getPath('userData'), 'config.json');
+/**
+ * 惰性拿 electron 的 app。
+ *
+ * 顶层 import electron 会让本模块在**纯 node 环境**里加载失败
+ * （Electron 的 RUN_AS_NODE 模式不提供 'electron' 模块）。
+ * MCP 的 stdio 形态就跑在那种环境里，所以这里必须惰性。
+ */
+function electronApp(): typeof import('electron').app | null {
+  try {
+    const mod = require('electron') as typeof import('electron');
+    return mod?.app ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function initConfig(userDataDir?: string): void {
+  /**
+   * userDataDir 可显式传入。
+   *
+   * 原因：MCP 的 stdio 形态会在**纯 node 环境**里跑（Windows 上 GUI 子系统的 exe
+   * 没有可用的 stdout，走不了 stdio 协议），那里拿不到 electron 的 app.getPath，
+   * 只能由调用方把目录传进来。不传时行为与以前完全一致。
+   */
+  const dir = userDataDir ?? electronApp()?.getPath('userData');
+  if (!dir) throw new Error('无法确定用户数据目录：请显式传入 userDataDir');
+  configPath = path.join(dir, 'config.json');
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   if (!fs.existsSync(configPath)) {
     bundle = sanitizeBundle({});

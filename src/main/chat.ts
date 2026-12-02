@@ -20,7 +20,6 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import { dialog } from 'electron';
 import { EventEmitter } from 'node:events';
 import type {
   ChatActionResult, ChatAttachment, ChatConversation, ChatConversationList, ChatEventStatus,
@@ -319,9 +318,27 @@ export function chatAttachBytes(
   return { ok: true, attachments: out };
 }
 
+/**
+ * 惰性拿 electron 的 dialog。
+ *
+ * 顶层 import electron 会让本模块在**纯 node 环境**里加载失败
+ * （MCP 的 stdio 形态就是纯 node 跑的）。而 dialog 只在「用户手动选文件」
+ * 时才用得上 —— 那种场景一定在 GUI 里，electron 必然存在。
+ */
+function electronDialog(): typeof import('electron').dialog | null {
+  try {
+    const mod = require('electron') as typeof import('electron');
+    return mod?.dialog ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 主进程打开系统文件选择框，返回落盘后的附件。 */
 export async function chatPickFiles(): Promise<{ ok: boolean; reason?: string; attachments: ChatAttachment[] }> {
-  const r = await dialog.showOpenDialog({
+  const dlg = electronDialog();
+  if (!dlg) return { ok: false, reason: '当前环境无法打开系统文件选择框', attachments: [] };
+  const r = await dlg.showOpenDialog({
     title: '选择要发送的文件',
     properties: ['openFile', 'multiSelections']
   });

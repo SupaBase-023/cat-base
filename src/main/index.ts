@@ -29,6 +29,8 @@ import { initGroupFiles } from './group-files';
 import { initAppFrameworkInstances } from './app-framework-instances';
 import { setBundleUserData } from './config-transfer';
 import { ensureUserDataDir } from './userdata-migrate';
+import { mcpService } from './mcp-service';
+import { startStdioServer } from './mcp-stdio';
 import {
   initScreenshots, closeCaptureOverlays, registerCaptureShortcut, unregisterCaptureShortcut,
   cursorScreenSourceId, openCaptureOverlay
@@ -85,6 +87,19 @@ function bootstrap(): void {
   initAppFrameworkInstances(app.getPath('userData'));
   initScreenshots(app.getPath('userData'));
   initAppUpdate(app.getPath('userData'));
+  /**
+   * R1：MCP 服务。
+   *
+   * 只 init（读授权配置），**不自动起 HTTP** —— 默认是关的，
+   * 要用户在设置里显式开启。原因：这是「AI 能操控本机机器人」的入口。
+   */
+  mcpService.init(app.getPath('userData'));
+  if (mcpService.state().enabled) {
+    void mcpService.start().then((r) => {
+      if (r.ok) logInfo(`MCP 服务已启动：http://127.0.0.1:${r.port}/mcp`);
+      else logWarn(`MCP 服务启动失败：${r.reason ?? '未知原因'}`);
+    });
+  }
   // 更新闸门：有 Bot 在跑就不许换 asar（上游同款闸门）
   setBotRunningGuard(() => {
     try {
@@ -257,6 +272,8 @@ function bootstrap(): void {
     stopRemoteStatusLoop();
     stopBotMetrics();
     stopV3();
+    // R1：MCP HTTP 监听要主动收掉，否则进程退不干净
+    void mcpService.stop();
     clearAllTimers();
     // Bot 内核是本应用拉起的 QQ 进程树，退出时必须主动收拾（挂到托盘不退出，不触发这里）。
     stopAllBots();
@@ -274,4 +291,36 @@ function bootstrap(): void {
   });
 }
 
-void app.whenReady().then(bootstrap);
+/**
+ * stdio 模式入口（R1）。
+ *
+ * MCP 客户端（Claude Desktop / Cursor 等）拉起子进程的标准形态：
+ * ```json
+ * { "mcpServers": { "snowcatqq-desktop": {
+ *     "command": "C:\\...\\SnowCatQQ Desktop.exe",
+ *     "args": ["--mcp-stdio"] } } }
+ * ```
+ *
+ * 走同一个 exe 而不是另外找 node.exe —— 用户不用管运行时在哪。
+ * 这个模式下**不创建任何窗口**，只把 stdin/stdout 当成 JSON-RPC 管道。
+ */
+function bootstrapStdio(): void {
+  ensureUserDataDir();
+  startStdioServer(app.getPath('userData'));
+  /**
+   * **不要在这里 app.quit()**。
+   *
+   * MCP 客户端的握手是「先拉起进程 → 再往 stdin 写 initialize」，
+   * 进程一启动就退出会永远等不到响应。真正的退出时机是
+   * stdin 被关闭（客户端断开），由 mcp-stdio 里的 'end' 事件负责。
+   */
+  app.on('window-all-closed', () => {
+    /* stdio 模式不建窗口；这里不退出，等 stdin 结束 */
+  });
+}
+
+if (process.argv.includes('--mcp-stdio')) {
+  void app.whenReady().then(bootstrapStdio);
+} else {
+  void app.whenReady().then(bootstrap);
+}

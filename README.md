@@ -21,6 +21,32 @@ Electron + React + TypeScript + Vite。它负责「外壳」能力——多实�
 > 对标对象 [NapCatQQ-Desktop](https://gitcode.com/gh_mirrors/na/NapCatQQ-Desktop) 同样是 GPL-3.0 —— 本项目只参考其**架构与行为约束**，不复制其源码。
 > 下游协议端（NapCatQQ / SnowCat / SnowLuma）采用各自的「Limited Redistribution License」或类似条款，**禁止商用**；本应用只做「把它们的官方成品下载到用户自己的机器」，不把任何协议端产物打进本项目的安装包。
 
+## 0.5 AI 直接调用（MCP）
+
+桌面端自身就是一个 **MCP Server**，AI 客户端（Claude Desktop / Cursor 等）可以直接查状态、
+读日志、启停实例。**默认关闭**，在「设置 → AI 调用」里开启。
+
+**分级授权**——不是「开了就能随便调」：
+
+| 级别 | 工具范围 | 默认 |
+|---|---|---|
+| 只读 | 状态 / 日志 / 体检 / 接入点 / 会话列表 | **开** |
+| 实例操作 | 启动 / 停止实例、发送消息 | 需授权 |
+| 改配置 | 增删改 OneBot 接入点 | 需显式授权 |
+
+**每一次 AI 调用都落审计**（`mcp-audit/mcp-audit-YYYY-MM-DD.jsonl`）：
+工具名、参数（凭据已遮蔽）、是否放行、结果、耗时。
+
+**两种接入形态**：
+
+- **HTTP（推荐）** — `POST http://127.0.0.1:17570/mcp`，仅监听回环 + Bearer token。
+  设置页可一键导出客户端配置。
+- **stdio** — 客户端拉起子进程。Windows 上打包后的 exe 是 GUI 子系统（没有可用 stdout），
+  需要带 `ELECTRON_RUN_AS_NODE=1` 让它退回 Electron 的 node 模式。
+  导出的配置里已经写好了这个参数。
+
+详见 [`docs/R1-MCP服务.md`](docs/R1-MCP服务.md)。
+
 ## 1. 核心概念
 
 | 概念 | 说明 |

@@ -1,3 +1,5 @@
+import { mcpService } from './mcp-service';
+import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -901,6 +903,17 @@ export function registerIpc(): void {
   ipcMain.handle('update:consumeNotice', () => consumeStartupNotice());
   ipcMain.handle('update:lastDownload', () => lastDownloadPath());
   ipcMain.handle('update:restart', () => { relaunchApp(); return true; });
+
+  /* ------------------------------ R1：MCP ------------------------------ */
+  ipcMain.handle('mcp:state', () => mcpService.state());
+  ipcMain.handle('mcp:update', (_e, patch: unknown) =>
+    mcpService.update((patch ?? {}) as Partial<StoredAuth>)
+  );
+  ipcMain.handle('mcp:token', () => mcpService.token());
+  ipcMain.handle('mcp:rotateToken', () => mcpService.rotateToken());
+  ipcMain.handle('mcp:audit', (_e, limit?: number) => mcpService.recentAudit(limit ?? 200));
+  ipcMain.handle('mcp:clearAudit', () => mcpService.clearAudit());
+  ipcMain.handle('mcp:exportClientConfig', () => mcpService.exportClientConfig());
 }
 export function emitToRenderer(channel: string, payload: unknown): void {
   send(channel, payload);

@@ -239,7 +239,16 @@ const api: ShellApi = {
   updateConsumeNotice: () => invoke('update:consumeNotice'),
   updateLastDownload: () => invoke('update:lastDownload'),
   updateRestart: () => invoke('update:restart'),
-  onUpdateNotice: (cb) => subscribe('update:notice', cb)
+  onUpdateNotice: (cb) => subscribe('update:notice', cb),
+
+  /* ------------------------------ R1：MCP ------------------------------ */
+  mcpState: () => invoke('mcp:state'),
+  mcpUpdate: (patch) => invoke('mcp:update', patch),
+  mcpToken: () => invoke('mcp:token'),
+  mcpRotateToken: () => invoke('mcp:rotateToken'),
+  mcpAudit: (limit) => invoke('mcp:audit', limit),
+  mcpClearAudit: () => invoke('mcp:clearAudit'),
+  mcpExportClientConfig: () => invoke('mcp:exportClientConfig')
 };
 
 contextBridge.exposeInMainWorld('shellApi', api);
