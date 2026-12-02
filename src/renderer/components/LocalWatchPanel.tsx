@@ -200,6 +200,54 @@ export function LocalWatchPanel({ onToast }: Props): JSX.Element {
         </Row>
       </Group>
 
+      <Group
+        title="离线自动重启"
+        desc="Bot 掉线后自动把它拉起来。默认关闭 —— 它会真的启动 QQ 进程。"
+      >
+        <Row name="启用自动重启" hint="掉线后按下面的延迟与次数上限自动重启。">
+          <input
+            type="checkbox"
+            checked={settings.autoRestartEnabled}
+            disabled={busy || !settings.enabled}
+            onChange={(e) => void apply({ autoRestartEnabled: e.target.checked })}
+          />
+        </Row>
+        <Row name="重启延迟" hint="掉线后等多少秒再重启。给内核留出自愈时间。0 = 立即。">
+          <input
+            type="number"
+            min={0}
+            max={86400}
+            value={settings.autoRestartDelaySec}
+            disabled={busy || !settings.enabled || !settings.autoRestartEnabled}
+            onChange={(e) => void apply({ autoRestartDelaySec: Number(e.target.value) })}
+          />
+        </Row>
+        <Row name="最大重启次数" hint="连续最多重启几次。超过就停止并通知你 —— 防止内核起不来时无限重启。0 = 不限。">
+          <input
+            type="number"
+            min={0}
+            max={50}
+            value={settings.autoRestartMaxCount}
+            disabled={busy || !settings.enabled || !settings.autoRestartEnabled}
+            onChange={(e) => void apply({ autoRestartMaxCount: Number(e.target.value) })}
+          />
+        </Row>
+        <Row name="重启宽限期" hint="重启后多少秒内不判定「又掉线」。避免刚拉起来就被判失败。">
+          <input
+            type="number"
+            min={0}
+            max={3600}
+            value={settings.autoRestartGraceSec}
+            disabled={busy || !settings.enabled || !settings.autoRestartEnabled}
+            onChange={(e) => void apply({ autoRestartGraceSec: Number(e.target.value) })}
+          />
+        </Row>
+        <div className="tiny" style={{ marginTop: 6 }}>
+          只有**本来就在运行**的 Bot 会被自动重启 —— 从没启动过的不会被拉起来。
+          Bot 恢复在线后，连续重启计数自动清零。
+        </div>
+      </Group>
+
       <Group title="当前状态" desc="每个 Bot 的两层信号。账号层是主判据 —— 进程活着不代表 QQ 在线。">
         <div className="tiny" style={{ marginBottom: 8 }}>
           {state?.running ? '监控运行中' : '监控未运行'}
@@ -223,9 +271,27 @@ export function LocalWatchPanel({ onToast }: Props): JSX.Element {
         )}
         {state?.lastDelivery ? (
           <div className="tiny" style={{ marginTop: 8 }}>
-            最近投递：{state.lastDelivery.event === 'offline' ? '掉线' : '恢复'} ·{' '}
-            {state.lastDelivery.bot} · {fmtTs(state.lastDelivery.at)} ·{' '}
+            最近投递：
+            {state.lastDelivery.event === 'offline'
+              ? '掉线'
+              : state.lastDelivery.event === 'recovered'
+                ? '恢复'
+                : '自动重启已停止'}{' '}
+            · {state.lastDelivery.bot} · {fmtTs(state.lastDelivery.at)} ·{' '}
             {state.lastDelivery.ok ? '成功' : `失败${state.lastDelivery.detail ? `（${state.lastDelivery.detail}）` : ''}`}
+          </div>
+        ) : null}
+        {Object.keys(state?.pending ?? {}).length > 0 ? (
+          <div className="tiny" style={{ marginTop: 6 }}>
+            自动重启计划：
+            {Object.entries(state?.pending ?? {})
+              .map(([id, p]) => {
+                const left = Math.max(0, Math.round((p.dueAt - Date.now()) / 1000));
+                return p.exhausted
+                  ? `${id}：已用尽次数，停止自动重启`
+                  : `${id}：已尝试 ${p.attempts} 次，${left}s 后重启`;
+              })
+              .join('　')}
           </div>
         ) : null}
         <div style={{ marginTop: 10 }}>

@@ -191,6 +191,14 @@ export interface LocalWatchSettings {
   notifyRecovered: boolean;
   /** 是否弹桌面通知 */
   desktopNotify: boolean;
+  /** 掉线后自动重启（会真的拉起 QQ 进程，默认关） */
+  autoRestartEnabled: boolean;
+  /** 掉线后等多久再重启（秒） */
+  autoRestartDelaySec: number;
+  /** 连续最多重启几次；超过就放弃并通知 */
+  autoRestartMaxCount: number;
+  /** 重启后的宽限期（秒）：期内不判定「又掉线」 */
+  autoRestartGraceSec: number;
 }
 
 /** 主进程交给渲染进程的完整配置快照。 */
@@ -893,7 +901,15 @@ export interface LocalWatchSnapshot {
   running: boolean;
   lastRunAt: number;
   bots: Record<string, LocalBotState>;
-  lastDelivery?: { at: number; event: 'offline' | 'recovered'; bot: string; ok: boolean; detail?: string };
+  /** 待执行 / 执行中的自动重启计划 */
+  pending: Record<string, { dueAt: number; attempts: number; graceUntil: number; exhausted?: boolean }>;
+  lastDelivery?: {
+    at: number;
+    event: 'offline' | 'recovered' | 'autoRestartExhausted';
+    bot: string;
+    ok: boolean;
+    detail?: string;
+  };
 }
 
 /** R3 · G-2：单个 Bot 的监控状态。 */

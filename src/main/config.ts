@@ -43,7 +43,11 @@ const defaultSettings = (): AppConfig => ({
     intervalSec: 20,
     debounceSec: 300,
     notifyRecovered: false,
-    desktopNotify: true
+    desktopNotify: true,
+    autoRestartEnabled: false,
+    autoRestartDelaySec: 60,
+    autoRestartMaxCount: 3,
+    autoRestartGraceSec: 30
   },
   windowBounds: {
     console: { x: -1, y: -1, width: 900, height: 620 },
@@ -209,7 +213,12 @@ function sanitizeSettings(raw: Partial<AppConfig>, base: AppConfig): AppConfig {
     intervalSec: Math.min(Math.max(Math.round(Number(lw?.intervalSec) || 20), 5), 3600),
     debounceSec: Math.min(Math.max(Math.round(Number(lw?.debounceSec) || 0), 0), 86400),
     notifyRecovered: Boolean(lw?.notifyRecovered),
-    desktopNotify: lw?.desktopNotify !== false
+    desktopNotify: lw?.desktopNotify !== false,
+    // R3 · G-3：离线自动重启
+    autoRestartEnabled: Boolean(lw?.autoRestartEnabled),
+    autoRestartDelaySec: Math.min(Math.max(Math.round(Number(lw?.autoRestartDelaySec) || 60), 0), 86400),
+    autoRestartMaxCount: Math.min(Math.max(Math.round(Number(lw?.autoRestartMaxCount) || 0), 0), 50),
+    autoRestartGraceSec: Math.min(Math.max(Math.round(Number(lw?.autoRestartGraceSec) || 0), 0), 3600)
   };
   for (const key of ['console', 'webui'] as const) {
     const b = out.windowBounds[key];

@@ -42,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import type { Bot } from '../shared/types';
-import { listBots, botRunning, readTokenFromRuntime } from './bots';
+import { listBots, botRunning, readTokenFromRuntime, startBot } from './bots';
 import { loginCredential, postApi } from './api-client';
 import { notify } from './notify';
 import { logInfo, logWarn } from './log-tail';
@@ -79,6 +79,15 @@ export interface LocalWatchSettings {
   notifyRecovered: boolean;
   /** 是否弹桌面通知 */
   desktopNotify: boolean;
+  /* ------------------------- 离线自动重启（G-3） ------------------------- */
+  /** 掉线后自动重启（默认关 —— 会真的拉起 QQ 进程） */
+  autoRestartEnabled: boolean;
+  /** 掉线后等多久再重启（秒） */
+  autoRestartDelaySec: number;
+  /** 连续最多重启几次；超过就放弃并通知 */
+  autoRestartMaxCount: number;
+  /** 重启后的宽限期（秒）：期内不判定「又掉线」 */
+  autoRestartGraceSec: number;
 }
 
 export const DEFAULT_LOCAL_WATCH: LocalWatchSettings = {
@@ -88,7 +97,11 @@ export const DEFAULT_LOCAL_WATCH: LocalWatchSettings = {
   intervalSec: 20,
   debounceSec: 300,
   notifyRecovered: false,
-  desktopNotify: true
+  desktopNotify: true,
+  autoRestartEnabled: false,
+  autoRestartDelaySec: 60,
+  autoRestartMaxCount: 3,
+  autoRestartGraceSec: 30
 };
 
 /** 对外暴露的监控快照（设置页显示用）。 */
@@ -96,8 +109,10 @@ export interface LocalWatchSnapshot {
   running: boolean;
   lastRunAt: number;
   bots: Record<string, LocalBotState>;
+  /** 待执行 / 执行中的自动重启计划 */
+  pending: Record<string, PendingRestart>;
   /** 最近一次投递结果（给用户看「到底发出去没有」） */
-  lastDelivery?: { at: number; event: 'offline' | 'recovered'; bot: string; ok: boolean; detail?: string };
+  lastDelivery?: { at: number; event: 'offline' | 'recovered' | 'autoRestartExhausted'; bot: string; ok: boolean; detail?: string };
 }
 
 /* ============================== 纯函数 ============================== */
@@ -182,6 +197,62 @@ export type LocalProbe = (bot: Bot) => Promise<{ proc: LocalProcState; login: Lo
 /** Bot 列表来源。 */
 export type LocalBotSource = () => Bot[];
 
+/**
+ * 绝对兜底上限。
+ *
+ * 用户把「最大重启次数」设成 0（不限）时，用它兜底 ——
+ * 内核起不来时无限重启会把机器打满，这是不能接受的。
+ */
+export const ABSOLUTE_MAX_RESTARTS = 50;
+
+/**
+ * 判定「该不该安排一次自动重启」（纯函数）。
+ *
+ * ## 为什么要这么多条件
+ * 自动重启会**真的拉起 QQ 进程**，所以必须收紧：
+ * - 没开启 → 不做
+ * - 这个 Bot **本来就在运行**（掉线前 proc=UP）→ 才重启。
+ *   从没启动过的 Bot（用户没点过启动）不该被自动拉起来。
+ * - 连续重启次数已达上限 → 放弃。
+ *   否则内核起不来时会无限重启，把机器打满。
+ * - 还在宽限期内 → 不重复安排（刚重启完，别再排一次）
+ */
+export function shouldScheduleRestart(
+  settings: Pick<
+    LocalWatchSettings,
+    'autoRestartEnabled' | 'autoRestartDelaySec' | 'autoRestartMaxCount' | 'autoRestartGraceSec'
+  >,
+  prev: LocalBotState | undefined,
+  pending: PendingRestart | undefined,
+  now = Date.now()
+): { ok: boolean; reason?: string } {
+  if (!settings.autoRestartEnabled) return { ok: false, reason: '未开启自动重启' };
+  if (!prev || prev.proc !== 'UP') return { ok: false, reason: '该 Bot 本来就没在运行' };
+  if (pending && now < pending.graceUntil) return { ok: false, reason: '仍在重启宽限期内' };
+  const attempts = pending?.attempts ?? 0;
+  // 上限为 0 = 不限，但仍有绝对兜底（防无限重启）
+  const limit = settings.autoRestartMaxCount > 0 ? settings.autoRestartMaxCount : ABSOLUTE_MAX_RESTARTS;
+  if (attempts >= limit) {
+    return { ok: false, reason: `连续重启已达上限（${limit} 次）` };
+  }
+  if (settings.autoRestartDelaySec < 0) return { ok: false, reason: '重启延迟不合法' };
+  return { ok: true };
+}
+
+/** 待执行的重启计划。 */
+export interface PendingRestart {
+  /** 到期时间（已执行过时为 Infinity —— 等下一次掉线边沿再重新安排） */
+  dueAt: number;
+  /** 已尝试次数 */
+  attempts: number;
+  /** 宽限期结束时间（期内不判定「又掉线」） */
+  graceUntil: number;
+  /** 已执行过、正在等宽限期结束判定 */
+  executed?: boolean;
+  /** 已经用尽次数（不再安排） */
+  exhausted?: boolean;
+}
+
 export class LocalWatch {
   private settings: LocalWatchSettings = { ...DEFAULT_LOCAL_WATCH };
   private timer: NodeJS.Timeout | null = null;
@@ -192,6 +263,8 @@ export class LocalWatch {
   private lastDelivery?: LocalWatchSnapshot['lastDelivery'];
   private statePath = '';
   private busy = false;
+  /** 待执行的重启计划（按 Bot id） */
+  private pending = new Map<string, PendingRestart>();
   /**
    * 测试接缝：注入 Bot 来源与探测器。
    *
@@ -218,6 +291,7 @@ export class LocalWatch {
       running: this.timer !== null,
       lastRunAt: this.lastRunAt,
       bots: { ...this.states },
+      pending: Object.fromEntries(this.pending),
       lastDelivery: this.lastDelivery
     };
   }
@@ -228,10 +302,14 @@ export class LocalWatch {
     try {
       const raw = JSON.parse(fs.readFileSync(this.statePath, 'utf8').replace(/^\uFEFF/, '')) as {
         bots?: Record<string, LocalBotState>;
+        /** 重启计划也要跨重启保留 —— 否则重启计数会被清零，变成无限重启 */
+        pending?: Record<string, PendingRestart>;
       };
       this.states = raw.bots ?? {};
+      this.pending = new Map(Object.entries(raw.pending ?? {}));
     } catch {
       this.states = {};
+      this.pending = new Map();
     }
   }
 
@@ -265,21 +343,49 @@ export class LocalWatch {
     }
   }
 
-  /** 跑一轮探测 + 边沿判断 + 投递。 */
+  /** 跑一轮探测 + 边沿判断 + 投递 + 重启调度。 */
   async tick(): Promise<void> {
     if (this.busy) return; // 上一轮还没跑完
     this.busy = true;
     try {
       const bots = this.botSource ? this.botSource() : listBots();
+      // 先处理到期���重启（放前面：重启后本轮探测就能看到新状态）
+      await this.runDueRestarts(bots);
+
       const next: Record<string, LocalBotState> = {};
       for (const bot of bots) {
         const prev = this.states[bot.id];
         const cur = await this.probe(bot);
+        const pend = this.pending.get(bot.id);
+        // 宽限期内不判定边沿 —— 刚重启完，不能因为「还没起来」就再判一次掉线
+        const inGrace = Boolean(pend && Date.now() < pend.graceUntil);
+        const edge = inGrace ? null : detectEdge(prev, cur);
         next[bot.id] = { ...cur, lastNotifyAt: prev?.lastNotifyAt ?? 0 };
 
-        const edge = detectEdge(prev, cur);
         if (edge) {
           await this.fire(bot, edge, next[bot.id]);
+          if (edge === 'offline') this.scheduleRestart(bot, prev);
+        }
+
+        /**
+         * 宽限期结束 → 判定这次重启到底有没有救回来。
+         *
+         * 没有这一步会出大问题：重启后如果还是掉线，状态没变化（LOGGED_OUT→LOGGED_OUT），
+         * 就**不会再产生掉线边沿**，于是没人去安排下一次重启 ——
+         * 计划永远停在 pending 里，每到期就重复执行一次，变成**无限重启**。
+         *
+         * 所以这里显式做判定：宽限期到了还不在线 → 这次重启没成功 → 安排下一次
+         * （attempts 沿用，所以连续失败会累加，达到上限就停）。
+         */
+        const pendNow = this.pending.get(bot.id);
+        if (pendNow?.executed && Date.now() >= pendNow.graceUntil) {
+          if (cur.login === 'LOGGED_IN') {
+            logInfo(`「${bot.name}」已恢复在线，自动重启计数清零`);
+            this.pending.delete(bot.id);
+          } else {
+            // 重启没救回来 → 再试一次（次数沿用）
+            this.scheduleRestart(bot, prev, true);
+          }
         }
       }
       // 只保留还在的 Bot 的状态
@@ -291,6 +397,94 @@ export class LocalWatch {
     } finally {
       this.busy = false;
     }
+  }
+
+  /**
+   * 安排一次自动重启。
+   *
+   * 不立刻重启 —— 掉线瞬间重启往往没用（内核可能正在启动、
+   * 或者问题需要时间自愈），所以先等 `autoRestartDelaySec`。
+   *
+   * @param assumeRunning 这是**我们自己**重启过的 Bot —— 它的进程可能已经挂了，
+   *                      不该被「本来就没在运行」这条规则拦下。
+   */
+  private scheduleRestart(bot: Bot, prev: LocalBotState | undefined, assumeRunning = false): void {
+    const pend = this.pending.get(bot.id);
+    const effectivePrev: LocalBotState | undefined = assumeRunning
+      ? { proc: 'UP', login: prev?.login ?? 'UNKNOWN', lastNotifyAt: prev?.lastNotifyAt ?? 0 }
+      : prev;
+    const check = shouldScheduleRestart(this.settings, effectivePrev, pend);
+    if (!check.ok) {
+      if (check.reason?.includes('上限')) {
+        // 次数用尽：只通知一次，不重复打扰
+        if (!pend?.exhausted) {
+          this.pending.set(bot.id, {
+            ...(pend ?? { dueAt: 0, attempts: 0, graceUntil: 0 }),
+            exhausted: true
+          });
+          void this.notifyAutoRestartExhausted(bot, pend?.attempts ?? 0);
+        }
+      }
+      return;
+    }
+    const attempts = pend?.attempts ?? 0;
+    const dueAt = Date.now() + Math.max(0, this.settings.autoRestartDelaySec) * 1000;
+    this.pending.set(bot.id, { dueAt, attempts, graceUntil: 0, exhausted: false });
+    logInfo(`「${bot.name}」掉线，${this.settings.autoRestartDelaySec}s 后自动重启（第 ${attempts + 1}/${this.settings.autoRestartMaxCount} 次）`);
+  }
+
+  /** 执行到期的重启计划。 */
+  private async runDueRestarts(bots: Bot[]): Promise<void> {
+    if (!this.settings.autoRestartEnabled) return;
+    const now = Date.now();
+    for (const [id, pend] of [...this.pending]) {
+      if (pend.exhausted) continue;
+      if (pend.executed) continue; // 已执行过，在等宽限期判定
+      if (now < pend.dueAt) continue;
+      const bot = bots.find((b) => b.id === id);
+      if (!bot) {
+        this.pending.delete(id);
+        continue;
+      }
+      const attempts = pend.attempts + 1;
+      const graceUntil = Date.now() + Math.max(0, this.settings.autoRestartGraceSec) * 1000;
+      /**
+       * 执行后把 dueAt 推到无穷 —— **不再自动重复执行**。
+       *
+       * 下一次重启必须由「宽限期结束仍未恢复」或「新的掉线边沿」来触发。
+       * 否则计划会一直停在 pending 里，每到期就重启一次，变成无限重启。
+       */
+      this.pending.set(id, {
+        dueAt: Number.MAX_SAFE_INTEGER,
+        attempts,
+        graceUntil,
+        executed: true,
+        exhausted: false
+      });
+
+      const r = await startBot(id).catch((err) => ({ ok: false, reason: (err as Error).message }));
+      if (r.ok) {
+        logInfo(`「${bot.name}」已自动重启（第 ${attempts}/${this.settings.autoRestartMaxCount} 次）`);
+      } else {
+        // 失败原因通常是「正在停止中」或「运行时被别的 Bot 占用」——
+        // 属于可恢复的，等下一轮 delay 再试，不立刻重试
+        logWarn(`「${bot.name}」自动重启失败：${r.reason ?? '未知原因'}`);
+      }
+    }
+  }
+
+  /** 连续重启用尽 → 通知用户（否则用户不知道为什么 Bot 不再被拉起）。 */
+  private async notifyAutoRestartExhausted(bot: Bot, attempts: number): Promise<void> {
+    const text = `机器人 ${bot.name}${bot.uin ? `（${bot.uin}）` : ''} 连续自动重启 ${attempts} 次仍未上线，已停止自动重启`;
+    if (this.settings.desktopNotify) {
+      try {
+        notify('自动重启已停止', text);
+      } catch {
+        /* 忽略 */
+      }
+    }
+    await this.deliverWebhook('autoRestartExhausted', bot, text);
+    logWarn(text);
   }
 
   /** 探测单个 Bot 的两层状态。 */
@@ -395,7 +589,7 @@ export class LocalWatch {
    * payload 对齐远端 watch 的格式（`event` / `time` / `host` / `source` / `target`），
    * 额外带上本地特有的 bot 字段。
    */
-  private async deliverWebhook(event: 'offline' | 'recovered', bot: Bot, text: string): Promise<boolean> {
+  private async deliverWebhook(event: 'offline' | 'recovered' | 'autoRestartExhausted', bot: Bot, text: string): Promise<boolean> {
     const url = this.settings.webhook.trim();
     if (!url) return false;
     const body = JSON.stringify({
@@ -410,12 +604,16 @@ export class LocalWatch {
     return postWebhook(url, this.settings.webhookSecret, body);
   }
 
-  /** 状态落盘（跨重启保留边沿基准）。 */
+  /** 状态落盘（跨重启保留边沿基准与重启计数）。 */
   private persist(): void {
     if (!this.statePath) return;
     try {
       fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-      fs.writeFileSync(this.statePath, JSON.stringify({ bots: this.states }, null, 2), 'utf8');
+      fs.writeFileSync(
+        this.statePath,
+        JSON.stringify({ bots: this.states, pending: Object.fromEntries(this.pending) }, null, 2),
+        'utf8'
+      );
     } catch {
       /* 存不了不影响监控 */
     }
