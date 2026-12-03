@@ -123,7 +123,7 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 - [x] G-9 **MSI 安装包**：干净生产目录 + WiX v3 打包链（heat→candle→light）；开始菜单 / 桌面快捷方式、HKLM 注册表项、Program Files 安装、卸载器；卸载前用「关应用」自定义动作释放文件；用户数据保留；`InstalledByMsi` 标记隔离应用内自更新。含版本号治理（package.json 1.5.0 → 1.14.0）。见 `docs/G9-MSI安装包.md`
 - [x] G-7 **原生应用菜单**：编辑 / 视图 / 窗口 / 帮助四组，features 证据里的 role 逐项对上（Maximize 用 role window —— Electron 无 maximize role；HideOthers / ShowAll / Services 是 macOS 专属不做）；无边框窗口下用 menu.popup() 弹出，accelerator 仍全局生效。顺带修掉四处用户可见旧品牌名。见 `docs/G7-原生菜单.md`
 - [x] R3-6 **已裁决**：**A1 维持现状**（visual-spec-v2 逐条剥离，不整份归档）+ **B1 保留侧栏并在 WebUI 工具条补 14 页快捷入口**。裁决文档 `docs/R3-方向冲突裁决-建议方.md`，落地见 `docs/R3-裁决落地.md`
-- [x] R2 **AI 工具集覆盖全功能**：新增 OneBot 动作四工具（actions / query / call / coverage），工具总数 12 → 16；**覆盖缺口自动探测**（内核支持 − 本机内置），缺口在工具返回、MCP instructions、设置页三处明确标注。见 `docs/R2-工具集覆盖.md`
+- [x] R2 **AI 工具集覆盖全功能**：OneBot 动作五工具（actions / action_schema / query / call / coverage），工具总数 12 → 17；**动作基线已从真实内核取到**（`/api/Debug/schemas` 实测 198 个：v11 86 / 独门 112），**动作层面缺口闭合**；剩余缺口只有「参数说明」。见 `docs/R2-工具集覆盖.md` / `docs/R2-独门动作接入.md`
 - [x] G-4 **首次启动引导 + 协议同意**：协议（许可与免责 / 下游禁商用声明）与引导（5 步）分开；协议版本变化要重新同意；设置页可查同意状态与重新打开引导。见 `docs/G4-首次启动引导.md`
 - [x] G-3 **离线自动重启计划**：掉线后按延迟自动拉起实例，连续次数达上限则停止并通知；含宽限期、成功清零、绝对兜底上限。见 `docs/G3-离线自动重启.md`
 - [x] G-2 **本地掉线通知**：双层边沿（账号态主信号 + 进程层回退）+ 冷启动不告警 + 防抖；桌面通知与 webhook 双出口；设置页新增「掉线监控」页。见 `docs/G2-本地掉线通知.md`

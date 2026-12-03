@@ -19,8 +19,17 @@ import * as bots from './bots';
 import * as chat from './chat';
 import * as diagnostics from './diagnostics';
 import * as botEndpoints from './bot-endpoints';
-import { ONEBOT_ACTIONS } from './debug-console';
-import { coverageReport, callAction, isReadonlyAction } from './onebot-coverage';
+import {
+  coverageReport,
+  callAction,
+  isReadonlyAction,
+  probeActionSchemas
+} from './onebot-coverage';import {
+  SNOWCAT_ACTIONS,
+  SNOWCAT_ACTION_BASELINE,
+  SNOWCAT_ACTION_COUNTS,
+  classifyAction
+} from './snowcat-actions';
 
 /** 工具定义里需要的上下文（由上层注入，避免本文件依赖 electron）。 */
 export interface McpToolContext {
@@ -298,20 +307,54 @@ export function buildMcpTools(ctx: McpToolContext): McpToolDef[] {
   tools.push({
     name: 'onebot_actions',
     description:
-      '列出本机内置支持的通用 OneBot v11 动作（调试台同款清单），含每个动作的参数说明。' +
-      '注意：这是「调试最常用」的子集，不是完整 OneBot v11 —— ' +
-      '内核支持的其他通用动作可以直接用 onebot_call 调用。',
+      '列出本机支持的全部 OneBot 动作（SnowCat 内核实测基线：' +
+      `${SNOWCAT_ACTION_COUNTS.total} 个，其中 v11 标准 ${SNOWCAT_ACTION_COUNTS.v11} 个、` +
+      `SnowCat 独门 ${SNOWCAT_ACTION_COUNTS.snowcat} 个）。` +
+      '每条标出分类，独门动作也能用 onebot_call 调。只读。',
     inputSchema: NO_ARGS,
     permission: 'readonly',
     handler: () => ({
-      actions: ONEBOT_ACTIONS.map((a) => ({
-        action: a.action,
-        label: a.label,
-        readonly: isReadonlyAction(a.action),
-        fields: a.fields.map((f) => ({ key: f.key, label: f.label, required: f.required }))
-      })),
-      count: ONEBOT_ACTIONS.length
+      total: SNOWCAT_ACTION_COUNTS.total,
+      v11: SNOWCAT_ACTION_COUNTS.v11,
+      snowcat: SNOWCAT_ACTION_COUNTS.snowcat,
+      baselineSource: SNOWCAT_ACTION_BASELINE.baselineSource,
+      generatedAt: SNOWCAT_ACTION_BASELINE.generatedAt,
+      actions: SNOWCAT_ACTIONS.map((a) => ({ action: a, kind: classifyAction(a), readonly: isReadonlyAction(a) }))
     })
+  });
+
+  tools.push({
+    name: 'onebot_action_schema',
+    description:
+      '查某个动作的参数说明（payloadSchema / 示例 / 返回结构）。' +
+      '参数说明需要内核在线才能拿到 —— 探测不到时会明确说明。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        botId: { type: 'string', description: '实例 ID' },
+        action: { type: 'string', description: '动作名，如 send_group_msg' }
+      },
+      required: ['botId', 'action']
+    },
+    permission: 'readonly',
+    handler: async (args) => {
+      const botId = str(args, 'botId');
+      const action = str(args, 'action');
+      const known = SNOWCAT_ACTIONS.includes(action);
+      const probe = await probeActionSchemas(botId);
+      const schema = probe.actions[action];
+      return {
+        action,
+        known,
+        kind: classifyAction(action),
+        readonly: isReadonlyAction(action),
+        schema: schema ?? null,
+        probeError: probe.error,
+        hint: schema
+          ? undefined
+          : '该动作在内核探测时不可用（可能需要 QQ 在线，或内核版本不含此动作）。参数请参考 OneBot v11 规范或 SnowCat 源码。'
+      };
+    }
   });
 
   tools.push({
@@ -348,14 +391,15 @@ export function buildMcpTools(ctx: McpToolContext): McpToolDef[] {
   tools.push({
     name: 'onebot_call',
     description:
-      '调用任意 OneBot v11 动作（内核支持什么就能调什么，不必在清单里）。' +
+      '调用任意 OneBot v11 / SnowCat 动作（内核支持什么就能调什么）。' +
       '属于实例操作级别 —— 可能真的发消息、改资料、撤回消息。' +
-      '动作名不在内置清单里也可以调，但要注意其中可能有 SnowCat 独门动作。',
+      '可用动作见 onebot_actions（含 ' +
+      `${SNOWCAT_ACTION_COUNTS.snowcat} 个 SnowCat 独门动作）。`,
     inputSchema: {
       type: 'object',
       properties: {
         botId: { type: 'string', description: '实例 ID' },
-        action: { type: 'string', description: '动作名，如 send_group_msg、get_login_info' },
+        action: { type: 'string', description: '动作名，如 send_group_msg、nc_get_user_status' },
         params: { type: 'object', description: '动作参数（按内核该动作的 schema 传）' }
       },
       required: ['botId', 'action']
@@ -374,9 +418,9 @@ export function buildMcpTools(ctx: McpToolContext): McpToolDef[] {
   tools.push({
     name: 'onebot_coverage',
     description:
-      '动作覆盖度报告：内核实际支持哪些动作、本机内置支持哪些、**差哪些**。' +
-      '缺口会自动探测（来源是内核本身），探测不到时会明确说明原因与已知缺口。' +
-      '只读。',
+      '动作覆盖度报告：内核实际支持哪些动作、本机基线支持哪些、**差哪些**。' +
+      '动作层面缺口已闭合（onebot_call 可调任意动作），' +
+      '剩下的缺口是「参数说明」—— 探测不到 schema 时会明确说明。只读。',
     inputSchema: {
       type: 'object',
       properties: {

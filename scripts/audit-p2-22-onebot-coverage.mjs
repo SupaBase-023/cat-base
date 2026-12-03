@@ -82,8 +82,10 @@ console.log('\n[3] 已知缺口说明');
 {
   ok('有已知缺口说明', KNOWN_GAPS.length >= 1);
   ok('提到了 SnowCat 独门动作', KNOWN_GAPS.some((g) => g.includes('SnowCat')));
-  ok('说明了 56 项这个量级', KNOWN_GAPS.some((g) => g.includes('56')));
-  ok('说明了清单缺失这个原因', KNOWN_GAPS.some((g) => g.includes('清单')));
+  // R2 收尾：清单已从真实内核取到 → 「56 项未内置」的说法作废，缺口闭合
+  ok('说明了动作层面已无缺口', KNOWN_GAPS.some((g) => g.includes('动作层面已无缺口')));
+  ok('说明了清单来源是真实内核', KNOWN_GAPS.some((g) => g.includes('/api/Debug/schemas')));
+  ok('说明了清单这个来源', KNOWN_GAPS.some((g) => g.includes('清单')));
   ok('说明了 onebot_call 可以绕过', KNOWN_GAPS.some((g) => g.includes('onebot_call')));
   ok('每条都有实质内容', KNOWN_GAPS.every((g) => g.length > 20));
 }

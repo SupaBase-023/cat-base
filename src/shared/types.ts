@@ -920,13 +920,19 @@ export interface ShellApi {
     ok: boolean;
     reason?: string;
     botId?: string;
-    /** 本机内置支持的通用 OneBot v11 动作 */
+    /** 调试台内置的动作清单（常用子集） */
+    debugConsoleActions: string[];
+    /** 本机动作基线（真机实测，含 SnowCat 独门） */
     supported: string[];
+    /** 基线里 v11 标准动作数 */
+    v11Count: number;
+    /** 基线里 SnowCat 独门动作数 */
+    snowcatCount: number;
     /** 内核实际支持的动作；null = 探测不到 */
     kernelActions: string[] | null;
     /** 探测失败原因 */
     probeError?: string;
-    /** 内核支持但未内置的动作（覆盖缺口） */
+    /** 内核有、基线没有的动作（清单落后于内核） */
     gap: string[];
     /** 定性说明的已知缺口 */
     knownGaps: string[];

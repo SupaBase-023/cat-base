@@ -165,9 +165,13 @@ console.log('\n[3] onebot_actions');
   const parsed = text ? JSON.parse(text) : null;
   ok('调用成功', r?.result?.isError !== true, text.slice(0, 200));
   ok('返回动作清单', Array.isArray(parsed?.actions) && parsed.actions.length >= 15, `count=${parsed?.actions?.length}`);
-  ok('每个动作有名字与说明', parsed?.actions?.every((a) => a.action && a.label));
+  ok('每个动作有名字与分类', parsed?.actions?.every((a) => a.action && ['v11', 'snowcat', 'unknown'].includes(a.kind)),
+    JSON.stringify(parsed?.actions?.[0]));
   ok('标出了哪些是只读', parsed?.actions?.every((a) => typeof a.readonly === 'boolean'));
-  ok('带参数字段定义', parsed?.actions?.some((a) => Array.isArray(a.fields) && a.fields.length > 0));
+  // 参数说明改由 onebot_action_schema 提供（需要内核在线才探测得到）
+  ok('报出了基线统计', typeof parsed?.total === 'number' && typeof parsed?.snowcat === 'number',
+    `total=${parsed?.total} snowcat=${parsed?.snowcat}`);
+  ok('报了基线来源', typeof parsed?.baselineSource === 'string' && parsed.baselineSource.length > 0);
 }
 
 /* ---------------- 4. onebot_query 拒绝写动作 ---------------- */
@@ -197,9 +201,9 @@ console.log('\n[5] onebot_coverage 的缺口标注');
   ok('带出了已知缺口说明', Array.isArray(parsed?.knownGaps) && parsed.knownGaps.length >= 1);
   const gapText = (parsed?.knownGaps ?? []).join(' ');
   ok('已知缺口提到 SnowCat 独门动作', gapText.includes('SnowCat'), gapText.slice(0, 120));
-  ok('已知缺口提到 56 项这个量级', gapText.includes('56'), gapText.slice(0, 120));
-  ok('已知缺口说清了清单缺失', gapText.includes('清单'), gapText.slice(0, 120));
-  ok('已知缺口说明 onebot_call 可绕过', gapText.includes('onebot_call'), gapText.slice(0, 120));
+  ok('已知缺口说明动作层面已无缺口', gapText.includes('动作层面已无缺口'), gapText.slice(0, 120));
+  ok('已知缺口说清了参数说明这条剩余缺口', gapText.includes('参数说明'), gapText.slice(0, 120));
+  ok('已知缺口说明 onebot_call 可调任意动作', gapText.includes('onebot_call'), gapText.slice(0, 120));
 }
 
 /* ---------------- 6. 审计里能看到这几次调用 ---------------- */

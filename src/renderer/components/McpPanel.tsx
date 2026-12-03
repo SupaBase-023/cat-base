@@ -24,15 +24,11 @@ import { Switch } from '../ui';
  * 不猜，也不假装「全覆盖」。
  */
 function CoverageRow({ botId, name }: { botId: string; name: string }): JSX.Element {
-  const [data, setData] = useState<{
-    ok: boolean;
-    reason?: string;
-    supported: string[];
-    kernelActions: string[] | null;
-    probeError?: string;
-    gap: string[];
-    knownGaps: string[];
-  } | null>(null);
+  /**
+   * 类型直接引用 ShellApi 的返回类型 ——
+   * 手写一份局部类型会跟主进程漂移（改过覆盖报告字段后这里就报过时了）。
+   */
+  const [data, setData] = useState<Awaited<ReturnType<typeof window.shellApi.onebotCoverage>> | null>(null);
   const [busy, setBusy] = useState(false);
 
   const probe = async (): Promise<void> => {
@@ -43,7 +39,10 @@ function CoverageRow({ botId, name }: { botId: string; name: string }): JSX.Elem
       setData({
         ok: false,
         reason: (err as Error).message,
+        debugConsoleActions: [],
         supported: [],
+        v11Count: 0,
+        snowcatCount: 0,
         kernelActions: null,
         gap: [],
         knownGaps: []
@@ -63,11 +62,14 @@ function CoverageRow({ botId, name }: { botId: string; name: string }): JSX.Elem
     <div style={{ padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12.5, fontWeight: 700 }}>{name}</span>
-        <span className="chip chip-ok">内置 {data.supported.length} 个通用动作</span>
+        {/* R2：动作基线（v11 + 独门） */}
+        <span className="chip chip-ok">
+          基线 {data.supported.length} 个（v11 {data.v11Count} / 独门 {data.snowcatCount}）
+        </span>
         {data.kernelActions ? (
           <span className={`chip ${data.gap.length > 0 ? 'chip-warn' : 'chip-ok'}`}>
             内核支持 {data.kernelActions.length} 个
-            {data.gap.length > 0 ? ` · 缺口 ${data.gap.length}` : ' · 无缺口'}
+            {data.gap.length > 0 ? ` · 清单差 ${data.gap.length}` : ' · 清单已同步'}
           </span>
         ) : (
           <span className="chip chip-warn">内核动作集探测不到</span>
@@ -79,7 +81,7 @@ function CoverageRow({ botId, name }: { botId: string; name: string }): JSX.Elem
 
       {data.kernelActions && data.gap.length > 0 ? (
         <div className="tiny" style={{ marginTop: 6, lineHeight: 1.7 }}>
-          内核支持但本机未内置的动作（AI 仍可用 onebot_call 直接调用）：
+          内核有、但本机基线里没有的动作（基线落后于内核，需重新生成清单）：
           <br />
           <code>{data.gap.join('、')}</code>
         </div>
