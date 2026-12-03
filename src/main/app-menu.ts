@@ -30,6 +30,7 @@
 import { app, Menu, screen, type MenuItemConstructorOptions } from 'electron';
 import { getMainWindow } from './window-manager';
 import { logInfo } from './log-tail';
+import { emitShortcut } from './events';
 
 /**
  * 菜单栏模板（同时用作 popup 的内容）。
@@ -65,6 +66,22 @@ export function buildAppMenuTemplate(): MenuItemConstructorOptions[] {
     {
       label: '视图',
       submenu: [
+        {
+          /**
+           * 收起 / 展开侧栏。
+           *
+           * 走既有的 emitShortcut 通道 → 渲染层的 runShortcut('ctrl+b')，
+           * 和侧栏按钮、标题栏按钮是**同一条路径**（状态不会分叉）。
+           *
+           * 为什么需要这个入口：侧栏收起后，原来唯一的展开按钮
+           * 会被 `.sidebar.collapsed .brand > .btn { display:none }` 一起藏掉，
+           * 用户就再也没有办法把侧栏拿回来了。
+           */
+          label: '收起 / 展开侧栏',
+          accelerator: 'CmdOrCtrl+B',
+          click: () => emitShortcut('ctrl+b')
+        },
+        { type: 'separator' },
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
         { role: 'resetZoom', label: '实际大小' },

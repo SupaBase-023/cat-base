@@ -99,9 +99,26 @@ console.log('\n[3] 用原生 role（焦点上下文正确）');
   ok('编辑菜单全部用 role', /role: 'undo'/.test(src) && /role: 'copy'/.test(src) && /role: 'paste'/.test(src));
   ok('窗口菜单用 role minimize / close', /role: 'minimize'/.test(src) && /role: 'close'/.test(src));
   ok('说明了为什么用 role（焦点上下文）', src.includes('焦点'));
-  // 自绘点击只允许出现在「关于」一处
-  const clicks = (src.match(/click: \(\) =>/g) ?? []).length;
-  ok('自绘点击只有 1 处（关于）', clicks === 1, `实际 ${clicks}`);
+  /*
+   * 自绘点击要尽量少 —— 能用原生 role 的就用 role（焦点上下文才正确）。
+   * 目前允许两处，都有明确理由：
+   *   - 「关于 SnowCatQQ Desktop」：复用既有的设置入口
+   *   - 「收起 / 展开侧栏」：原生 role 没有这个能力，只能自绘
+   * 以后新增自绘点击必须先改这里的白名单，并写清理由。
+   */
+  const ALLOWED_CLICKS = ['关于 SnowCatQQ Desktop', '收起 / 展开侧栏'];
+  const customClicks = template
+    .flatMap((m) => (Array.isArray(m.submenu) ? m.submenu : []))
+    .filter((it) => typeof it.click === 'function')
+    .map((it) => String(it.label ?? ''));
+  const unexpected = customClicks.filter((l) => !ALLOWED_CLICKS.includes(l));
+  ok('自绘点击都在白名单里（每处都有明确理由）',
+    unexpected.length === 0,
+    unexpected.length ? `未登记：${unexpected.join(' | ')}` : `现有：${customClicks.join(' | ')}`);
+  ok('「关于」与「收起/展开侧栏」两处自绘点击都在',
+    customClicks.includes('关于 SnowCatQQ Desktop')
+    && customClicks.includes('收起 / 展开侧栏'),
+    `现有：${customClicks.join(' | ')}`);
 }
 
 /* ---------------- 4. 安装与弹出 ---------------- */

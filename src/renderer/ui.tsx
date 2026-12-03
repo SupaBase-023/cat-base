@@ -56,10 +56,32 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }): JS
 
 /* ------------------------------- 标题栏 ------------------------------- */
 
-export function TitleBar({ onSettings, unread = 0 }: { onSettings: () => void; unread?: number }): JSX.Element {
+export function TitleBar({ onSettings, unread = 0, sidebarCollapsed = false, onToggleSidebar }: {
+  onSettings: () => void;
+  unread?: number;
+  /** 侧栏是否已收起 —— 决定切换按钮的图标与提示。 */
+  sidebarCollapsed?: boolean;
+  /** 侧栏收起 / 展开（Ctrl+B 走同一条路径）。 */
+  onToggleSidebar?: () => void;
+}): JSX.Element {
   const api = window.shellApi;
   return (
     <header className="titlebar">
+      {/*
+        侧栏切换按钮：放在标题栏最左侧，**永远可见**。
+        侧栏收起后，侧栏内部那个按钮虽然也保留，但顶栏这个是绝对不会被藏掉的入口。
+      */}
+      {onToggleSidebar ? (
+        <button
+          className="winbtn titlebar-sidebar-btn"
+          title={`${sidebarCollapsed ? '展开侧栏' : '收起侧栏'}（Ctrl+B）`}
+          aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+          aria-expanded={!sidebarCollapsed}
+          onClick={onToggleSidebar}
+        >
+          <Icon name={sidebarCollapsed ? 'right' : 'left'} size={14} />
+        </button>
+      ) : null}
       <span className="titlebar-title">SNOWCATQQ DESKTOP</span>
       <span className="titlebar-sub">桌面控制底座 · 多实例 / 多运行端</span>
       {unread > 0 ? (

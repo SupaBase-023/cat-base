@@ -196,6 +196,19 @@ button { -webkit-tap-highlight-color: transparent; }
 .titlebar .winbtn:hover { background: var(--panel-3); color: var(--text); border-color: var(--line); }
 .titlebar .winbtn-close:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 
+/*
+  标题栏左侧的侧栏切换按钮。
+  它是**收起后最可靠的展开入口** —— 侧栏内部那个按钮会随折叠态变化，
+  而顶栏这个永远在、永远在视口内。
+*/
+.titlebar-sidebar-btn {
+  flex: 0 0 auto;
+  margin-right: -2px;
+  color: var(--text-3);
+}
+.titlebar-sidebar-btn:hover { color: var(--text); }
+
+
 /* 侧栏：全局唯一的 N 品牌标记 */
 .sidebar {
   width: var(--sidebar-w); flex: 0 0 var(--sidebar-w);
@@ -234,8 +247,22 @@ button { -webkit-tap-highlight-color: transparent; }
 .sidebar.collapsed .brand-text,
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .nav-badge { display: none; }
-.sidebar.collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
-.sidebar.collapsed .brand > .btn { display: none; }
+
+/*
+  收起 / 展开按钮。
+  **折叠态必须可见** —— 原来 `.sidebar.collapsed .brand > .btn { display:none }`
+  把折叠按钮一起藏掉，收起后就再也没有展开入口了（死路，只能清 localStorage）。
+  现在折叠态改成竖排：logo 在上、按钮在下，70px 宽的轨道里放得下。
+*/
+.brand-collapse-btn { margin-left: auto; flex: 0 0 auto; }
+.sidebar.collapsed .brand {
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 0; padding-right: 0;
+}
+.sidebar.collapsed .brand-collapse-btn { margin-left: 0; }
+
 
 .nav { display: flex; flex-direction: column; gap: 5px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .nav-item {
@@ -301,7 +328,7 @@ button { -webkit-tap-highlight-color: transparent; }
   background-image: radial-gradient(var(--grid-line) 1px, transparent 1px);
   background-size: 22px 22px; mask-image: linear-gradient(90deg, transparent, #000 60%);
 }
-.hero-body { position: relative; z-index: 2; max-width: 620px; }
+.hero-body { position: relative; z-index: 2; max-width: 620px; min-width: 0; flex: 1 1 auto; }
 .hero-eyebrow {
   display: flex; align-items: center; gap: 9px; font-family: var(--mono);
   font-size: 10px; font-weight: 800; letter-spacing: .2em; color: var(--accent); text-transform: uppercase;
@@ -314,7 +341,7 @@ button { -webkit-tap-highlight-color: transparent; }
 @keyframes livePulse { 0%,100% { box-shadow: 0 0 0 4px var(--ok-dim), 0 0 10px var(--ok); } 50% { box-shadow: 0 0 0 7px transparent, 0 0 4px var(--ok); } }
 .hero-title { margin-top: 10px; font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
 .hero-desc { margin-top: 9px; color: var(--text-2); font-size: 13px; line-height: 1.65; max-width: 540px; }
-.hero-stats { display: flex; gap: 26px; margin-top: 18px; }
+.hero-stats { display: flex; gap: 26px; margin-top: 18px; flex-wrap: wrap; row-gap: 14px; }
 .hero-stat { display: flex; flex-direction: column; line-height: 1.2; }
 .hero-stat b { font-family: var(--mono); font-size: 22px; font-weight: 750; color: var(--text); font-variant-numeric: tabular-nums; }
 .hero-stat i { font-style: normal; font-size: 11px; color: var(--text-3); margin-top: 4px; }
@@ -495,7 +522,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .step-desc { color: var(--text-3); font-size: 11.5px; margin-top: 5px; line-height: 1.55; }
 
 /* ================================ 机器人 ================================= */
-.bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; }
+.bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 16px; }
 .bot-card { padding: 17px 19px 0; display: flex; flex-direction: column; }
 .bot-top { display: flex; align-items: center; gap: 13px; }
 .avatar {
@@ -624,8 +651,17 @@ button { -webkit-tap-highlight-color: transparent; }
 .task-time { font-size: 11px; color: var(--text-3); white-space: nowrap; font-family: var(--mono); }
 
 /* ================================= 设置 ================================= */
-.settings-tabs { display: flex; gap: 3px; border-bottom: 1px solid var(--line); margin-bottom: 22px; overflow-x: auto; scrollbar-width: none; }
-.settings-tabs::-webkit-scrollbar { display: none; }
+/*
+  设置页 tab：允许折行。
+  原来是 `overflow-x:auto` + **隐藏滚动条**（scrollbar-width:none + ::-webkit-scrollbar{display:none}），
+  于是窗口一窄，后面的「凭据 / 引导 / 日志 / 数据 / 关于」就被裁到视口外，
+  用户既看不到、也找不到滚动条 —— 典型的「按钮不显示」。
+  折行保证所有 tab 始终可见，不需要用户去猜「右边还有东西」。
+*/
+.settings-tabs {
+  display: flex; flex-wrap: wrap; gap: 3px 8px;
+  border-bottom: 1px solid var(--line); margin-bottom: 22px;
+}
 .settings-tab {
   position: relative; border: 1px solid transparent; border-bottom: 0; background: none;
   padding: 10px 16px; cursor: pointer; color: var(--text-2); font-size: 12.5px; white-space: nowrap;
@@ -655,7 +691,7 @@ button { -webkit-tap-highlight-color: transparent; }
     animation: popIn .24s cubic-bezier(.2,.8,.2,1);
     }
 /* R3 · G-6：ux-spec §1.1 规定运行时选号模态 480×360 */
-.modal.narrow { width: 480px; height: 360px; max-height: 86vh; display: flex; flex-direction: column; }
+.modal.narrow { width: 480px; max-width: 92vw; height: 360px; max-height: 86vh; display: flex; flex-direction: column; }
 .modal.narrow .modal-body { flex: 1; min-height: 0; overflow: auto; }
 @keyframes popIn { from { transform: translate(-50%, -46%) scale(.97); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
 .modal-head { padding: 19px 20px 8px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -716,6 +752,14 @@ button { -webkit-tap-highlight-color: transparent; }
 .webui-overlay p { color: var(--text-2); font-size: 12.5px; max-width: 470px; line-height: 1.6; }
 
 /* ================================ 响应式 ================================= */
+/*
+  断点必须和**真实最小窗口宽**对齐，否则规则写了也永远不生效。
+  窗口最小宽 760px（src/main/window-manager.ts:13 的 MIN_W），
+  再减去竖向滚动条 ≈ 15px → 视口最小约 745px。
+  原来的 `max-width: 720px` 那一档是**永远打不到的死规则**，
+  连带害死了：.hero-art 隐藏、.config-tabs 可横向滚、.tool-menu-pop 右对齐修正等。
+  现已并入 820px 档 —— 760~820px 的窗口也能吃到。
+*/
 @media (max-width: 1120px) {
   :root, [data-theme='light'], [data-theme='dark'], [data-theme='cappuccino'] { --sidebar-w: 210px; }
   .page { padding: 26px 26px 64px; }
@@ -731,7 +775,7 @@ button { -webkit-tap-highlight-color: transparent; }
   .head-actions { justify-content: flex-start; }
   .titlebar-sub { display: none; }
 }
-@media (max-width: 720px) {
+@media (max-width: 820px) {
   .page { padding: 22px 16px 56px; }
   .grid-2 { grid-template-columns: 1fr; }
   .bot-grid { grid-template-columns: 1fr; }
@@ -740,6 +784,16 @@ button { -webkit-tap-highlight-color: transparent; }
   .hero { flex-direction: column; align-items: flex-start; }
   .hero-art { display: none; }
   .hero-title { font-size: 25px; }
+
+  /* --- 以下是「窄窗口时按钮消失」的高发区，逐个给出兜底 --- */
+
+  /* 抽屉里的两列在窄屏挤成一行 */
+  .kv { grid-template-columns: 1fr; gap: 4px 12px; }
+  .kv dd { margin-bottom: 8px; }
+  .signal-grid { grid-template-columns: 1fr; }
+
+  /* 浮动按钮组贴着屏幕右下角，窄屏下往里收一点，别压住内容 */
+  .fab { right: 14px; bottom: 14px; }
 }
 
 /* 无障碍：尊重减少动效偏好 */
@@ -751,8 +805,8 @@ button { -webkit-tap-highlight-color: transparent; }
 
 .term-wrap { display: flex; flex-direction: column; height: calc(100vh - 220px); min-height: 360px; }
 .term-tabs {
-  display: flex; align-items: center; gap: 4px; padding: 6px 8px;
-  border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
+  border-bottom: 1px solid var(--line); flex-shrink: 0;
 }
 .term-tab {
   display: flex; align-items: center; gap: 6px; padding: 6px 10px;
@@ -930,7 +984,13 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .config-save { height: 34px; min-width: 92px; }
 [data-mode='create'] .config-save { min-width: 112px; }
 
-.config-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+/*
+  tab 行：允许折行。
+  原来不折行 + 父级 overflow-x:clip + 全局隐藏横向滚动条
+  → 窗口一窄，右侧的 tab（和后面的工具按钮）就被静默裁掉，用户完全看不到。
+  折行比横向滚动更稳：所有 tab 始终可见，不需要用户去「找滚动条」。
+*/
+.config-tabs { display: flex; flex-wrap: wrap; gap: 10px 22px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
 .config-tab {
   position: relative; border: 0; background: transparent; cursor: pointer;
   height: 38px; padding: 0 2px; font-size: 12.5px; font-weight: 600; color: var(--text-2);
@@ -986,7 +1046,7 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .instance-tools-trigger[aria-expanded='true'] .instance-tools-caret { transform: rotate(-90deg); }
 .tool-menu-pop {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 20;
-  min-width: 184px; padding: 6px;
+  min-width: 184px; max-width: min(220px, 92vw); padding: 6px;
   border: 1px solid var(--line); border-radius: var(--r);
   background: var(--panel); box-shadow: var(--shadow-lg);
 }
@@ -1008,7 +1068,7 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
 .config-delete:hover { background: var(--danger-dim); }
 .config-delete:disabled { opacity: .5; cursor: not-allowed; }
 
-.config-tabbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+.config-tabbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
 .config-tabbar .config-tabs { border-bottom: 0; margin-bottom: 0; }
 .config-tab-tools { display: flex; align-items: center; gap: 10px; flex: none; padding-bottom: 0; }
 .config-tab-count {
@@ -1082,17 +1142,23 @@ code { font-family: var(--mono); background: var(--panel-3); padding: 1px 5px; b
   .config-grid { column-gap: 20px; }
   .config-page { padding: 20px 24px 80px; }
 }
-@media (max-width: 720px) {
+/*
+  断点 720px → 820px：
+  窗口最小宽 760px，视口约 745px —— 原来的 720px 档永远打不到，
+  这一整档的窄屏适配（含「保存按钮不被挤出」「tab 不消失」）全是死规则。
+*/
+@media (max-width: 820px) {
   .config-page { padding: 16px; }
+  /* 页头三列 → 两列 + 操作区独占一行：保存按钮不会再被挤出可视区 */
   .config-head { grid-template-columns: auto minmax(0,1fr); row-gap: 10px; }
-  .config-actions { grid-column: 1 / -1; justify-content: space-between; }
+  .config-actions { grid-column: 1 / -1; justify-content: space-between; flex-wrap: wrap; }
+  .config-sub { white-space: normal; }
   .config-grid { grid-template-columns: 1fr; }
   .config-tabbar { flex-wrap: wrap; gap: 8px; }
-  .config-tabs { overflow-x: auto; scrollbar-width: none; }
-  .config-tabs::-webkit-scrollbar { display: none; }
   .config-tab-tools { width: 100%; justify-content: space-between; }
   .conn-addbar { border-radius: var(--r); }
   .ep-switch-grid { grid-template-columns: 1fr; }
+  /* 下拉弹层右对齐会溢出视口 → 窄屏改左对齐 */
   .tool-menu-pop { right: auto; left: 0; }
 }
 

@@ -63,8 +63,7 @@ export function App(): JSX.Element {
   });
   /** 整页 Bot 配置：导航层瞬态意图，不持久化（刷新回落 bots）。 */
   const [configIntent, setConfigIntent] = useState<{ mode: 'new' | 'edit'; botId?: string } | null>(null);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nb.sidebar') === '1');
-  const [settingsTab, setSettingsTab] = useState<string>('外观');
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nb.sidebar') === '1');  const [settingsTab, setSettingsTab] = useState<string>('外观');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   /** 未读消息总数（标题栏徽标 + 托盘数字）。 */
   const [unreadTotal, setUnreadTotal] = useState(0);
@@ -109,6 +108,33 @@ export function App(): JSX.Element {
   }, []);
 
   /**
+   * 侧栏收起 / 展开。
+   *
+   * 折叠状态持久化在 localStorage，**所有入口都走这一个函数** ——
+   * 侧栏按钮、标题栏按钮、原生菜单、Ctrl+B 四处共用，避免状态分叉。
+   *
+   * 收起后必须**永远有办法展开**（原来收起按钮跟着折叠态一起被 display:none 藏掉，
+   * 用户只能去清 localStorage 才能恢复）。现在有四个入口：
+   * 侧栏内的折叠按钮（折叠态下换行显示）、标题栏左侧的按钮、原生菜单「视图」、Ctrl+B。
+   *
+   * **去抖**：同一次按键可能被两个入口同时响应 ——
+   * 原生菜单的 accelerator 在浏览器进程里处理，渲染层的 DOM keydown 也会看到；
+   * 若两者都执行，用户按一下就「切换两次 = 没反应」。
+   * 所以这里做 300ms 去抖：一次按键永远只切一次。
+   */
+  const lastSidebarToggleRef = useRef(0);
+  const toggleSidebar = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSidebarToggleRef.current < 300) return;
+    lastSidebarToggleRef.current = now;
+    setCollapsed((c) => {
+      const next = !c;
+      localStorage.setItem('nb.sidebar', next ? '1' : '0');
+      return next;
+    });
+  }, []);
+
+  /**
    * 快捷键唯一实现（D11）。
    * WebView 有焦点时按键被主进程 before-input-event 截获 → 通过 onShortcut 发回渲染进程；
    * 控制台有焦点时由下面的 DOM keydown 翻译成同一套 combo。两条入口、一个 runShortcut，
@@ -145,10 +171,14 @@ export function App(): JSX.Element {
       case 'alt+right':
         if (route === 'webui') void api.webuiGoForward();
         break;
+      case 'ctrl+b':
+        // 侧栏收起后唯一的兜底展开入口（按钮可能被用户找到，但快捷键永远在）
+        toggleSidebar();
+        break;
       default:
         break;
     }
-  }, [api, go, goConsole, route]);
+  }, [api, go, goConsole, route, toggleSidebar]);
 
   useEffect(() => {
     void api.getConfig().then(setCfg);
@@ -229,6 +259,7 @@ export function App(): JSX.Element {
       if (e.key === ',') { e.preventDefault(); runShortcut('ctrl+,'); return; }
       if (e.key === 'Tab') { e.preventDefault(); runShortcut(e.shiftKey ? 'ctrl+shift+tab' : 'ctrl+tab'); return; }
       if (e.key.toLowerCase() === 'l') { e.preventDefault(); runShortcut('ctrl+l'); return; }
+      if (e.key.toLowerCase() === 'b') { e.preventDefault(); runShortcut('ctrl+b'); return; }
       if (e.key.toLowerCase() === 'w') { e.preventDefault(); runShortcut('ctrl+w'); }
     };
     window.addEventListener('keydown', onKey);
@@ -258,7 +289,12 @@ export function App(): JSX.Element {
 
   return (
     <div className="shell" data-theme={theme}>
-      <TitleBar onSettings={() => go('settings')} unread={unreadTotal} />
+      <TitleBar
+        onSettings={() => go('settings')}
+        unread={unreadTotal}
+        sidebarCollapsed={collapsed}
+        onToggleSidebar={toggleSidebar}
+      />
       <div className="app">
       <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
         <div className="brand">
@@ -269,17 +305,19 @@ export function App(): JSX.Element {
               <div className="brand-sub">v{info?.version ?? '3.0.0'} · 桌面控制底座</div>
             </div>
           ) : null}
+          {/*
+            收起 / 展开按钮。
+            **折叠时也必须可见** —— 原来它挂在 .brand 里，
+            被 `.sidebar.collapsed .brand > .btn { display:none }` 一起藏掉，
+            导致收起后彻底没有展开入口（只能手动清 localStorage 才能恢复）。
+            现在折叠态下由 CSS 改成竖排（logo 在上、按钮在下），依然可见可点。
+          */}
           <button
-            className="btn btn-ghost btn-icon btn-sm"
-            style={{ marginLeft: 'auto' }}
+            className="btn btn-ghost btn-icon btn-sm brand-collapse-btn"
             aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-            title={collapsed ? '展开侧栏' : '收起侧栏'}
-            onClick={() => {
-              setCollapsed((c) => {
-                localStorage.setItem('nb.sidebar', c ? '0' : '1');
-                return !c;
-              });
-            }}
+            title={`${collapsed ? '展开侧栏' : '收起侧栏'}（Ctrl+B）`}
+            aria-expanded={!collapsed}
+            onClick={toggleSidebar}
           >
             <Icon name={collapsed ? 'right' : 'left'} size={15} />
           </button>

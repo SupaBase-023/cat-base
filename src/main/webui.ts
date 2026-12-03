@@ -453,6 +453,9 @@ export function initWebUI(mainWindow: BrowserWindow): void {
       else if (input.alt && input.key === 'ArrowLeft') combo = 'alt+left';
       else if (input.alt && input.key === 'ArrowRight') combo = 'alt+right';
       else if (ctrl && key === 'l') combo = 'ctrl+l';
+      // 收起 / 展开侧栏：WebUI 覆盖层里焦点在 guest 页面，
+      // 渲染层的 DOM keydown 收不到，必须在这里转发。
+      else if (ctrl && key === 'b') combo = 'ctrl+b';
       if (combo) {
         event.preventDefault();
         emitShortcut(combo);
