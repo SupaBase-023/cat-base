@@ -47,8 +47,23 @@ export function TitleBar({
 
   return (
     <header className="titlebar">
+      {/**
+       * R3 · G-7：原生菜单入口。
+       *
+       * 窗口是无边框的，菜单条不会显示在窗口上；
+       * 这个按钮在光标处弹出**真正的原生菜单**（系统渲染、键盘可导航、
+       * 项自带 role 的正确焦点行为）。
+       */}
+      <button
+        className="icon-btn title-menu"
+        aria-label="应用菜单"
+        title="应用菜单（编辑 / 视图 / 窗口 / 帮助）"
+        onClick={() => void window.shellApi.menuPopup()}
+      >
+        ☰
+      </button>
       <HexMark />
-      <span className="title-text">NAPCAT 控制底座</span>
+      <span className="title-text">SnowCatQQ Desktop</span>
       <ProfileMenu profiles={profiles} activeProfileId={activeProfileId} onSwitch={onSwitchProfile} onManage={onManageProfiles} />
       <div className="view-tabs" role="tablist" aria-label="视图切换" onKeyDown={onTabKey}>
         <button id="tab-console" className="view-tab" role="tab" aria-selected={activeView === 'console'}

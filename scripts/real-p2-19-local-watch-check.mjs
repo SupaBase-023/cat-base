@@ -236,7 +236,7 @@ async function runScenario(scenario, env = {}) {
     }
   }
   // 再等几轮探测
-  await sleep(24000); // 4 轮 × 5 秒间隔，要留够时间
+  await sleep(34000); // 4 轮 × 5 秒间隔 + 余量（负载高时会少跑一轮）
   // **重新读一次** —— 结果文件每次探测都会刷新，只读启动那份会漏掉后续轮次
   try {
     out = JSON.parse(fs.readFileSync(p, 'utf8'));

@@ -112,7 +112,7 @@ export function CapturePage({ onToast }: { onToast: (text: string, kind?: 'ok' |
           </div>
         )}
         <div className="tiny faint" style={{ marginTop: 10 }}>
-          截图只写到本机 <code className="mono">%APPDATA%\napcat-base\screenshots\</code>，底座不会上传、不会自动清理。
+          截图只写到本机 <code className="mono">%APPDATA%\snowcatqq-desktop\screenshots\</code>，底座不会上传、不会自动清理。
         </div>
       </Card>
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { initConfig, getBundle, setConfigChangeListener, isMigrated, markMigrated, migrateProfileBotIds, getActiveBotId, pinActiveBot } from './config';
 import { logInfo, logStore, logWarn } from './log-tail';
 import { onToast, onWebUI, onShortcut, onTotpRequired, onDiscovery, emitToast } from './events';
@@ -30,6 +30,7 @@ import { initAppFrameworkInstances } from './app-framework-instances';
 import { setBundleUserData } from './config-transfer';
 import { ensureUserDataDir } from './userdata-migrate';
 import { mcpService } from './mcp-service';
+import { installAppMenu } from './app-menu';
 import { migrateSecrets } from './secret-migrate';
 import { localWatch } from './local-watch';
 import { onboardingStore } from './onboarding';
@@ -86,7 +87,14 @@ function bootstrap(): void {
   });
 
   app.setAppUserModelId('com.snowcatqq.desktop');
-  Menu.setApplicationMenu(null);
+  /**
+   * R3 · G-7：安装原生应用菜单。
+   *
+   * 窗口是无边框的，菜单条不会显示，但 **accelerator 仍然全局注册生效**
+   * （features B 类 #2 明确要的「原生菜单 / 全局快捷键」）；
+   * 菜单本体通过标题栏的「菜单」按钮用 menu.popup() 弹出。
+   */
+  installAppMenu();
 
   initConfig();
   initBots(app.getPath('userData'));

@@ -1019,8 +1019,8 @@ export function ComponentsPage({ info, status, instance, onToast }: Props): JSX.
           <span className="section-desc">外壳自身与运行环境</span>
         </div>
         <Card className="comp-card">
-          <div className="name">NapCat Base</div>
-          <div className="desc">通用 NapCat 桌面控制底座：多实例、动态端口、内嵌 WebUI、任务与远端管理</div>
+          <div className="name">SnowCatQQ Desktop</div>
+          <div className="desc">SnowCat 的桌面控制台：多实例、动态端口、内嵌 WebUI、任务与远端管理</div>
           <div className="comp-foot">
             <span className="comp-ver mono">
               v{info?.version ?? '—'} · Electron {info?.electron ?? '—'} · Chromium {info?.chrome?.split('.')[0] ?? '—'}

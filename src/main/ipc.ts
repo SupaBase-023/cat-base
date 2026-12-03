@@ -4,6 +4,7 @@ import { SECRET_FILES } from './secret-fields';
 import { localWatch, postWebhook, DEFAULT_LOCAL_WATCH } from './local-watch';
 import { onboardingSnapshot, onboardingStore, ONBOARDING_STEPS } from './onboarding';
 import { coverageReport, KNOWN_GAPS } from './onebot-coverage';
+import { popupAppMenu } from './app-menu';
 import type { LocalWatchSettings } from '../shared/types';
 import type { StoredAuth } from './mcp-auth';
 import { app, ipcMain, clipboard, dialog, shell } from 'electron';
@@ -923,6 +924,13 @@ export function registerIpc(): void {
   ipcMain.handle('mcp:audit', (_e, limit?: number) => mcpService.recentAudit(limit ?? 200));
   ipcMain.handle('mcp:clearAudit', () => mcpService.clearAudit());
   ipcMain.handle('mcp:exportClientConfig', () => mcpService.exportClientConfig());
+
+  /* ---------------------- R3 · G-7：原生菜单 ---------------------- */
+  /** 在光标处弹出原生应用菜单（标题栏「菜单」按钮）。 */
+  ipcMain.handle('menu:popup', () => {
+    popupAppMenu();
+    return true;
+  });
 
   /* ---------------------- R3 · G-2：本地掉线监控 ---------------------- */
   ipcMain.handle('localWatch:state', () => localWatch.snapshot());

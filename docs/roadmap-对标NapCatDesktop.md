@@ -120,6 +120,7 @@ P1 交付后追加的 4 轮迭代，**已在源码与 Q 盘产物中落地**，�
 - [x] R3-3 交互规范核对（状态簇 4 格 / 自动发现非全屏 loading / 凭据不进界面 / 工具条顺序等）
 - [x] R3-4 视觉规范机械核对脚本 `scripts/audit-p2-17-visual-spec.mjs`（门禁 9 项 + 已知差距 14 项）
 - [x] R3-5 产出差距清单 G-1 ~ G-11（见 `docs/R3-体验对标审计.md`）
+- [x] G-7 **原生应用菜单**：编辑 / 视图 / 窗口 / 帮助四组，features 证据里的 role 逐项对上（Maximize 用 role window —— Electron 无 maximize role；HideOthers / ShowAll / Services 是 macOS 专属不做）；无边框窗口下用 menu.popup() 弹出，accelerator 仍全局生效。顺带修掉四处用户可见旧品牌名。见 `docs/G7-原生菜单.md`
 - [x] R3-6 **已裁决**：**A1 维持现状**（visual-spec-v2 逐条剥离，不整份归档）+ **B1 保留侧栏并在 WebUI 工具条补 14 页快捷入口**。裁决文档 `docs/R3-方向冲突裁决-建议方.md`，落地见 `docs/R3-裁决落地.md`
 - [x] R2 **AI 工具集覆盖全功能**：新增 OneBot 动作四工具（actions / query / call / coverage），工具总数 12 → 16；**覆盖缺口自动探测**（内核支持 − 本机内置），缺口在工具返回、MCP instructions、设置页三处明确标注。见 `docs/R2-工具集覆盖.md`
 - [x] G-4 **首次启动引导 + 协议同意**：协议（许可与免责 / 下游禁商用声明）与引导（5 步）分开；协议版本变化要重新同意；设置页可查同意状态与重新打开引导。见 `docs/G4-首次启动引导.md`

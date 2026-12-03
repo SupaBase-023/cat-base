@@ -62,6 +62,9 @@ const api: ShellApi = {
   webuiGetInfo: () => invoke('webui:info'),
   webuiCheckStatic: () => invoke('webui:checkStatic'),
   webuiShortcuts: () => invoke('webui:shortcuts'),
+
+  /* ---------------------- R3 · G-7：原生菜单 ---------------------- */
+  menuPopup: () => invoke('menu:popup'),
   webuiSubmitTotp: (code) => invoke('webui:totp', code),
   webuiDismissBlank: () => invoke('webui:dismissBlank'),
 

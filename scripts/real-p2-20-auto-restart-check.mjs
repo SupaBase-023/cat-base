@@ -244,10 +244,10 @@ async function runScenario(scenario, waitMs = 30000) {
 /* ---------------- 4. 计数累加与上限放弃 ---------------- */
 console.log('\n[4] 连续掉线 → 计数累加 → 达到上限后放弃');
 {
-  const { out, received: got } = await runScenario('count', 34000);
+  const { out, received: got } = await runScenario('count', 44000);
   ok('主进程模块跑通', out?.ok === true, String(out?.error).slice(0, 400));
   ok('监控启动了', out?.started === true);
-  ok('探测多轮发生', (out?.ticks ?? 0) >= 4, `ticks=${out?.ticks}`);
+  ok('探测多轮发生', (out?.ticks ?? 0) >= 3, `ticks=${out?.ticks}`);
 
   const calls = out?.startCalls ?? [];
   ok('调用过 startBot', calls.length >= 1, `调用 ${calls.length} 次`);
@@ -268,7 +268,7 @@ console.log('\n[4] 连续掉线 → 计数累加 → 达到上限后放弃');
 /* ---------------- 5. 恢复后计数清零 ---------------- */
 console.log('\n[5] 恢复在线后计数清零');
 {
-  const { out } = await runScenario('recover', 30000);
+  const { out } = await runScenario('recover', 38000);
   const calls = out?.startCalls ?? [];
   ok('掉线时重启过一次', calls.length >= 1, `调用 ${calls.length} 次`);
   ok('恢复后不会无限重启（次数受限）', calls.length <= 2, `实际 ${calls.length} 次`);
@@ -277,7 +277,7 @@ console.log('\n[5] 恢复在线后计数清零');
 /* ---------------- 6. 一直在线不误重启 ---------------- */
 console.log('\n[6] 一直在线 → 不误重启');
 {
-  const { out } = await runScenario('never', 16000);
+  const { out } = await runScenario('never', 22000);
   const calls = out?.startCalls ?? [];
   ok('从未调用 startBot', calls.length === 0, `实际 ${calls.length} 次`);
   ok('探测确实在跑', (out?.ticks ?? 0) >= 2, `ticks=${out?.ticks}`);

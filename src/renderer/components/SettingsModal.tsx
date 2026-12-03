@@ -146,10 +146,10 @@ export function SettingsModal({
         </>;
       case '关于':
         return <>
-          <div className="settings-group-title">NapCat Base · 通用控制底座</div>
+          <div className="settings-group-title">SnowCatQQ Desktop</div>
           <p className="field-hint">
             仅提供外壳能力：多实例管理、自动发现、运行时选号、动态端口、内嵌 WebUI、托盘常驻。
-            下游产品不属于底座模型；SnowCat 只是一个内置 Profile 名称，可编辑、复制或删除。
+            下游协议端由你自行部署与授权；SnowCat 是内置 Profile 名称，可复制或删除。
           </p>
           <div className="field-row" style={{ marginTop: 8 }}>
             <button className="btn btn-secondary" onClick={() => onOpenFolder('userData')}>打开配置目录</button>
