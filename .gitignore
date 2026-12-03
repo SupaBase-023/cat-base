@@ -18,3 +18,9 @@ component-cache/
 
 # 应用内更新下载缓存（R0 起不再是源码；目录里的残留包曾被系统进程占用无法删除）
 updates/
+
+# G-9：WiX 工具链（41MB 第三方二进制，不入版本库；用 scripts/fetch-wix.mjs 获取）
+tools/
+
+# G-9：打包产物与中间目录（零删除策略，会堆积）
+release/

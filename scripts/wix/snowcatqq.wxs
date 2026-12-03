@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SnowCatQQ Desktop · MSI 安装包源文件（R3 · G-9）
+
+  对标依据：docs/reference/napcat-desktop-features.md B 类 #20（实测对方 exe 的 MSI 结构）
+    [MSI:ProductCode{...}ProductVersion3.1.7...]
+    [MSI:Desktop Shortcut#1Uninstaller ShortcutStart Menu Shortcut]
+    [MSI:Software\NapCatQQ Desktop ...]
+    [MSI:PFilesProgramMenuFolder]
+
+  方案与依据：docs/G9-MSI安装包方案.md
+
+  工具链：WiX v3（candle + heat + light），tools/wix/，不入 git。
+
+  占位符由 scripts/build-msi.mjs 替换：
+    @@VERSION@@      package.json 的 version
+    @@PRODUCTCODE@@  按版本派生的确定性 GUID（同版本永远同一个）
+    @@UPGRADECODE@@  固定 GUID（跨版本构成升级链）
+
+  文件清单由 heat 自动 harvest（见同目录 harvest.wxs），本文件只负责安装逻辑：
+  目录树、快捷方式、注册表、卸载流程。
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="@@PRODUCTCODE@@"
+           Name="SnowCatQQ Desktop"
+           Language="2052"
+           Codepage="936"
+           Version="@@VERSION@@"
+           Manufacturer="SnowCatQQ Desktop Contributors"
+           UpgradeCode="@@UPGRADECODE@@">
+
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!--
+      ALLUSERS 不显式声明 —— InstallScope="perMachine" 已经隐含它，
+      再声明一次 light 会报「Duplicate symbol 'Property:ALLUSERS'」。
+    -->
+    <Property Id="ARPINSTALLLOCATION" Value="INSTALLFOLDER" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/SupaBase-023/snowcatqq-desktop" />
+
+    <!-- 同版本重装也算升级：修 MSI 缓存问题（同 ProductCode 的 MajorUpgrade 要显式允许） -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version is already installed. Uninstall it first to downgrade." />
+
+    <Icon Id="AppIcon" SourceFile="@@ICONDIR@@\app-icon.ico" />
+
+    <!-- ============ 目录树 ============ -->
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="SnowCatQQ Desktop" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppShortcutFolder" Name="SnowCatQQ Desktop" />
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+
+    <!-- ============ 采集到的文件 ============ -->
+    <!--
+      文件清单由 heat 采集，构建时插进这里（见 scripts/build-msi.mjs）。
+
+      WiX v3 的结构规则（用 scripts/probe-wix-schema.mjs 实证得出，不靠猜）：
+      - Component 可以**直接放在 Product 里**并带 @Directory —— 这是 harvest 组件的落位方式
+      - DirectoryRef 里**不能**放 ComponentGroupRef（也不能放带 @Directory 的 Component）
+      - Fragment 不能放进 Product；ComponentGroup 必须被引用时才用
+    -->
+
+    <!-- ============ 开始菜单快捷方式 ============ -->
+    <DirectoryRef Id="AppShortcutFolder">
+      <Component Id="StartMenuShortcut" Guid="*" Win64="yes">
+        <Shortcut Id="StartMenuLink"
+                  Name="SnowCatQQ Desktop"
+                  Description="SnowCatQQ Desktop - desktop console for SnowCat"
+                  Target="[INSTALLFOLDER]SnowCatQQ Desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon" />
+        <RemoveFolder Id="RemoveAppShortcutFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\SnowCatQQ Desktop" Name="StartMenuLink" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- ============ 桌面快捷方式 ============ -->
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*" Win64="yes">
+        <Shortcut Id="DesktopLink"
+                  Name="SnowCatQQ Desktop"
+                  Description="SnowCatQQ Desktop - desktop console for SnowCat"
+                  Target="[INSTALLFOLDER]SnowCatQQ Desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\SnowCatQQ Desktop" Name="DesktopLink" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- ============ 注册表 ============ -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="RegistryEntries" Guid="*" Win64="yes">
+        <RegistryKey Root="HKLM" Key="Software\SnowCatQQ Desktop">
+          <RegistryValue Name="DisplayName" Type="string" Value="SnowCatQQ Desktop" />
+          <RegistryValue Name="DisplayVersion" Type="string" Value="@@VERSION@@" />
+          <RegistryValue Name="Publisher" Type="string" Value="SnowCatQQ Desktop Contributors" />
+          <RegistryValue Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          <!--
+            InstalledByMsi = 1：应用启动时读到就**禁用应用内自更新**，改由 MSI 升级。
+            理由见 docs/G9-MSI安装包方案.md 第五节：应用自改 Program Files 下的
+            app.asar 会让 Windows Installer 的文件校验失配（修复 / 卸载会出错）。
+          -->
+          <RegistryValue Name="InstalledByMsi" Type="integer" Value="1" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
+    <!-- ============ 卸载流程：先关掉应用 ============ -->
+    <!--
+      应用可能托盘常驻，文件被占用 → 不关就卸载失败。
+
+      做法：安装与卸载序列都先执行主程序的 quit-for-uninstall 开关，
+      它会退出托盘、停掉自己拉起的子进程并退出（走与 before-quit 相同的清理路径）。
+      兜底：若未退出，Windows Installer 会因文件占用而报错，用户可手动结束后重试。
+
+      **为什么用 EXE 型自定义动作而不是 WixQuietExec**：
+      WixQuietExec 需要 WixCA.dll，而 WiX v3 的 NuGet 包里**不含** WixCA
+      （它在单独的 WixCA 包里）。EXE 型动作直接跑我们自己的 exe，
+      既少一个依赖，也顺带让「关应用」这一步走的是产品自己的退出逻辑。
+
+      **为什么没有 UninstallExecuteSequence**：
+      WiX v3 **没有这个元素**（Product / Package / Wix 层放都会被拒，
+      见 scripts/probe-wix-uninstall-seq.mjs 的实证）。
+      卸载走的是同一个 InstallExecuteSequence，用 `REMOVE="ALL"` 条件区分。
+    -->
+    <CustomAction Id="QuitAppForInstall"
+                  Directory="INSTALLFOLDER"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]SnowCatQQ Desktop.exe&quot; quit-for-uninstall" />
+    <CustomAction Id="QuitAppForUninstall"
+                  Directory="INSTALLFOLDER"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]SnowCatQQ Desktop.exe&quot; quit-for-uninstall" />
+
+    <InstallExecuteSequence>
+      <!-- 安装前：先关掉可能正在运行的旧实例 -->
+      <Custom Action="QuitAppForInstall" Before="InstallFiles">NOT Installed</Custom>
+      <!-- 卸载时：先关掉托盘常驻的实例，否则文件被占用删不掉 -->
+      <Custom Action="QuitAppForUninstall" Before="RemoveFiles">REMOVE="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <!-- ============ UI ============ -->
+    <!--
+      只用 WixUI_InstallDir —— 它**已经包含**功能树。
+      同时 UIRef WixUI_FeatureTree 会与它冲突：
+      light 会报一堆「Duplicate symbol 'ControlEvent:…'」
+      （两个 UI 扩展定义了同名的事件处理器）。
+    -->
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+    </UI>
+
+    <Feature Id="Main" Title="SnowCatQQ Desktop" Level="1" ConfigurableDirectory="INSTALLFOLDER" Display="expand"
+             Description="Desktop console for SnowCat: multi-instance management, auto discovery, runtime account selection, dynamic ports, embedded WebUI, tray-resident, and directly callable by AI clients over MCP.">
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="RegistryEntries" />
+      <!-- 采集到的 72 个文件组件：引用顶层 Fragment 里的 ComponentGroup -->
+      <ComponentGroupRef Id="HarvestedComponents" />
+    </Feature>
+  </Product>
+</Wix>

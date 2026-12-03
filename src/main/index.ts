@@ -81,7 +81,27 @@ function bootstrap(): void {
     app.quit();
     return;
   }
-  app.on('second-instance', () => {
+  /**
+   * 第二实例。
+   *
+   * R3 · G-9：`quit-for-uninstall` —— MSI 卸载时的退出请求。
+   *
+   * 卸载流程：MSI 的自定义动作（EXE 型）会再启动一份本程序并带上
+   * `quit-for-uninstall`。如果**已有实例在跑**（托盘常驻，很常见），
+   * 这份新进程拿不到单实例锁 —— 但 Electron 会把它的 **argv** 通过
+   * `second-instance` 事件传给已在运行的实例，于是真正该退出的那个实例
+   * 收到了请求。
+   *
+   * 所以这里收到该开关时，走**完整退出路径**（停子进程 → 退托盘 → 退出），
+   * 让 MSI 随后能删掉文件。
+   */
+  app.on('second-instance', (_event, argv) => {
+    const args = Array.isArray(argv) ? argv : [];
+    if (args.includes('quit-for-uninstall')) {
+      logInfo('收到卸载退出请求，正在退出以释放文件');
+      quitForUninstall();
+      return;
+    }
     logInfo('检测到第二实例，已切换到现有窗口');
     showMainWindow();
   });
@@ -359,7 +379,52 @@ function bootstrapStdio(): void {
   });
 }
 
-if (process.argv.includes('--mcp-stdio')) {
+/**
+ * 卸载用退出路径（R3 · G-9）。
+ *
+ * MSI 卸载前会调 `SnowCatQQ Desktop.exe quit-for-uninstall`。
+ * 应用可能在托盘常驻 —— 文件被占用，MSI 就删不掉。
+ * 所以这个开关要做的是：**把托盘里的实例真正停掉**，让文件释放。
+ *
+ * 走的清理与正常退出（before-quit）一致：停掉自己拉起的子进程 → 退托盘 → 退出。
+ */
+function quitForUninstall(): void {
+  runtime.quitting = true;
+  try {
+    stopAllBots();
+  } catch {
+    /* 停不掉也要继续退 —— 文件占用由 MSI 报错兜底 */
+  }
+  try {
+    destroyTray();
+  } catch {
+    /* 忽略 */
+  }
+  app.quit();
+}
+
+/**
+ * 卸载请求的入口（R3 · G-9）。
+ *
+ * 两种情形：
+ * - **已有实例在跑** → 这份进程拿不到单实例锁，
+ *   但它的 argv 会通过 `second-instance` 传给真正该退的实例 → 那边退出。
+ * - **没有实例在跑** → 这份进程自己就是那个实例，直接清理退出。
+ */
+function handleUninstallRequest(): void {
+  if (!app.requestSingleInstanceLock()) {
+    // 已有实例：argv 会送到那边，这边直接退出
+    logInfo('已有实例在运行，已发送卸载退出请求');
+    app.quit();
+    return;
+  }
+  logInfo('收到卸载退出请求，正在退出以释放文件');
+  quitForUninstall();
+}
+
+if (process.argv.includes('quit-for-uninstall')) {
+  void app.whenReady().then(handleUninstallRequest);
+} else if (process.argv.includes('--mcp-stdio')) {
   void app.whenReady().then(bootstrapStdio);
 } else {
   void app.whenReady().then(bootstrap);

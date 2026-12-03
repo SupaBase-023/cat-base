@@ -1,8 +1,8 @@
 {
   "name": "snowcatqq-desktop",
-  "version": "1.5.0",
+  "version": "1.14.0",
   "description": "SnowCatQQ Desktop - SnowCat 的桌面控制台，对标 NapCatQQ-Desktop（Electron + React + TypeScript）",
-  "author": "NapCat Base Contributors",
+  "author": "SnowCatQQ Desktop Contributors",
   "license": "GPL-3.0",
   "private": true,
   "main": "dist/main/index.js",
@@ -13,7 +13,7 @@
     "build": "npm run icons && tsc -p tsconfig.main.json && vite build",
     "package": "npm run build && electron-builder --win --dir",
     "package:cn": "npm run test && npm run build && node scripts/package-cn.mjs",
-    "test": "npm run typecheck && tsc -p tsconfig.main.json && node scripts/test-component.mjs && node scripts/audit-bots-config.mjs && node scripts/audit-config-discovery.mjs && node scripts/audit-ports-v3.mjs && node scripts/audit-webui-bot-binding.mjs && node scripts/audit-bot-endpoints.mjs && node scripts/audit-bot-metrics.mjs && node scripts/audit-component-source.mjs && node scripts/audit-terminal-debug.mjs && node scripts/audit-chat.mjs && node scripts/audit-p15-botconfig.mjs && node scripts/audit-p20-compat.mjs && node scripts/audit-p20-endpoints.mjs && node scripts/audit-p20-snowcat-source.mjs && node scripts/audit-p20-qq-portable.mjs && node scripts/audit-download-resume.mjs && node scripts/audit-p21-appframeworks.mjs && node scripts/audit-p21-instances.mjs && node scripts/audit-p22-capture.mjs && node scripts/audit-p24-attachments.mjs && node scripts/audit-p23-app-update.mjs && node scripts/audit-p25-chat-media.mjs && node scripts/audit-p26-group-files.mjs && node scripts/audit-p27-unread.mjs && node scripts/audit-p28-antirecall.mjs && node scripts/audit-p29-remote.mjs && node scripts/audit-p210-remote-watch.mjs && node scripts/audit-p211-remote-status.mjs && node scripts/audit-p212-config-bundle.mjs && node scripts/audit-p213-webui-login.mjs && node scripts/audit-p214-remote-ops.mjs && node scripts/audit-p215-bundle-extra.mjs && node scripts/audit-p2-16-mcp.mjs && node scripts/audit-p2-17-visual-spec.mjs && node scripts/audit-p2-18-secret.mjs && node scripts/audit-p2-19-local-watch.mjs && node scripts/audit-p2-20-auto-restart.mjs && node scripts/audit-p2-21-onboarding.mjs && node scripts/audit-p2-22-onebot-coverage.mjs && node scripts/audit-p2-23-webui-shortcuts.mjs && node scripts/audit-p2-24-r3-polish.mjs && node scripts/audit-p2-25-app-menu.mjs",
+    "test": "npm run typecheck && tsc -p tsconfig.main.json && node scripts/test-component.mjs && node scripts/audit-bots-config.mjs && node scripts/audit-config-discovery.mjs && node scripts/audit-ports-v3.mjs && node scripts/audit-webui-bot-binding.mjs && node scripts/audit-bot-endpoints.mjs && node scripts/audit-bot-metrics.mjs && node scripts/audit-component-source.mjs && node scripts/audit-terminal-debug.mjs && node scripts/audit-chat.mjs && node scripts/audit-p15-botconfig.mjs && node scripts/audit-p20-compat.mjs && node scripts/audit-p20-endpoints.mjs && node scripts/audit-p20-snowcat-source.mjs && node scripts/audit-p20-qq-portable.mjs && node scripts/audit-download-resume.mjs && node scripts/audit-p21-appframeworks.mjs && node scripts/audit-p21-instances.mjs && node scripts/audit-p22-capture.mjs && node scripts/audit-p24-attachments.mjs && node scripts/audit-p23-app-update.mjs && node scripts/audit-p25-chat-media.mjs && node scripts/audit-p26-group-files.mjs && node scripts/audit-p27-unread.mjs && node scripts/audit-p28-antirecall.mjs && node scripts/audit-p29-remote.mjs && node scripts/audit-p210-remote-watch.mjs && node scripts/audit-p211-remote-status.mjs && node scripts/audit-p212-config-bundle.mjs && node scripts/audit-p213-webui-login.mjs && node scripts/audit-p214-remote-ops.mjs && node scripts/audit-p215-bundle-extra.mjs && node scripts/audit-p2-16-mcp.mjs && node scripts/audit-p2-17-visual-spec.mjs && node scripts/audit-p2-18-secret.mjs && node scripts/audit-p2-19-local-watch.mjs && node scripts/audit-p2-20-auto-restart.mjs && node scripts/audit-p2-21-onboarding.mjs && node scripts/audit-p2-22-onebot-coverage.mjs && node scripts/audit-p2-23-webui-shortcuts.mjs && node scripts/audit-p2-24-r3-polish.mjs && node scripts/audit-p2-25-app-menu.mjs && node scripts/audit-p2-26-msi.mjs",
     "test:real": "node scripts/e2e-bot.mjs && node scripts/audit-bot-lifecycle.mjs && node scripts/audit-state-recovery.mjs"
   },
   "dependencies": {
@@ -34,8 +34,8 @@
     "vite": "^5.4.11"
   },
   "build": {
-    "appId": "com.napcat.base",
-    "productName": "NapCat Base",
+    "appId": "com.snowcatqq.desktop",
+    "productName": "SnowCatQQ Desktop",
     "directories": {
       "output": "release"
     },

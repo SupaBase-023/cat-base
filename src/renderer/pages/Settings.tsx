@@ -78,6 +78,10 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
       setUpdUrl(v.customUrl);
     }).catch(() => undefined);
     void window.shellApi.componentLocalPackages().then(setScan).catch(() => undefined);
+    // R3 · G-9：本机是不是安装包安装
+    void window.shellApi.updateInstalledByMsi()
+      .then((r) => setMsiInstalled(r.installedByMsi))
+      .catch(() => undefined);
   }, []);
 
   const saveUpdateSettings = async (): Promise<void> => {
@@ -108,6 +112,8 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
   });
   const [appCheck, setAppCheck] = useState<AppUpdateCheck | null>(null);
   const [appChecking, setAppChecking] = useState(false);
+  /** R3 · G-9：本机是不是安装包安装（决定自更新通道）。 */
+  const [msiInstalled, setMsiInstalled] = useState(false);
   const [appBusy, setAppBusy] = useState('');
   const [appProgress, setAppProgress] = useState<AppUpdateProgress | null>(null);
 
@@ -339,13 +345,18 @@ export function SettingsPage({ cfg, info, status, logs, activeTab, onTab, onSave
           </Group>
 
           <Group title="应用自身更新"
-            desc="更新的是 NapCat Base 自己（替换 app.asar）。需要一个更新源：GitHub 仓库 owner/repo，或一个 JSON 清单地址。">
+            desc="更新的是 SnowCatQQ Desktop 自己（替换 app.asar）。需要一个更新源：GitHub 仓库 owner/repo，或一个 JSON 清单地址。">
             <Row name="当前版本">
               <span className="chip">{appCheck?.current ?? '—'}</span>
             </Row>
+            {msiInstalled ? (
+              <Row name="安装包实例" hint="本机是通过安装包安装的 —— 应用内自更新会破坏 Windows Installer 的文件校验，已停用；请下载新的安装包升级。">
+                <span className="chip chip-warn">已停用应用内自更新</span>
+              </Row>
+            ) : null}
             <Row name="更新源 · GitHub 仓库" hint="写法 owner/repo，取该仓库最新 Release 里匹配 win-x64 的 .asar / .zip">
               <input className="input" style={{ width: 260 }} value={appSrc.repo}
-                placeholder="例如 YourName/napcat-base"
+                placeholder="例如 SupaBase-023/snowcatqq-desktop"
                 onChange={(e) => setAppSrc({ ...appSrc, repo: e.target.value })} />
             </Row>
             <Row name="更新源 · 自定义清单" hint="优先级高于 GitHub。JSON 里要有 version 与 url（可选 sha256 / notes）">

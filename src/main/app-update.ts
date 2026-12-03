@@ -281,8 +281,49 @@ export function currentVersion(): string {
   }
 }
 
+/**
+ * 本机是不是「安装包安装」的实例（R3 · G-9）。
+ *
+ * MSI 安装时写 `HKLM\Software\SnowCatQQ Desktop\InstalledByMsi = 1`。
+ *
+ * ## 为什么安装包实例要禁用应用内自更新
+ * 应用内自更新 = **替换安装目录下的 app.asar**。而安装目录在 Program Files 下，
+ * 由 Windows Installer 托管：
+ * 1. 应用改了 MSI 装过的文件 → **Windows Installer 的文件校验失配**
+ *    → 后续「修复」会把文件还原成 MSI 记录的版本；「卸载」可能报「文件被占用/已损坏」。
+ * 2. 应用写 Program Files 需要管理员权限 → 更新直接失败。
+ *
+ * 所以：**绿色版**（无标记）走应用内自更新，**安装包版**（有标记）走 MSI 升级
+ * （MajorUpgrade：固定 UpgradeCode + 每版不同 ProductCode → 自动卸载旧版再装新版）。
+ *
+ * 详见 `docs/G9-MSI安装包方案.md` 第五节。
+ */
+export function isInstalledByMsi(): boolean {
+  if (process.platform !== 'win32') return false;
+  try {
+    const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
+    const out = execFileSync('reg.exe', ['query', 'HKLM\\Software\\SnowCatQQ Desktop', '/v', 'InstalledByMsi'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true
+    });
+    return /\bInstalledByMsi\b/.test(out) && /\b0x1\b|\b1\b/.test(out);
+  } catch {
+    // 键不存在（绿色版）→ 不是安装包实例
+    return false;
+  }
+}
+
+/** 安装包实例下，自更新的禁用提示。 */
+export const MSI_UPDATE_HINT =
+  '本机是通过安装包安装的，请下载新的安装包升级（应用内自更新会破坏 Windows Installer 的文件校验）。';
+
 export async function checkAppUpdate(): Promise<UpdateCheckResult> {
   const current = currentVersion();
+  // R3 · G-9：安装包实例不走应用内自更新
+  if (isInstalledByMsi()) {
+    return { ok: false, reason: MSI_UPDATE_HINT, current };
+  }
   const src = readUpdateSource();
   try {
     if (src.manifestUrl) {
@@ -314,6 +355,8 @@ let downloadedFile = '';
 export async function downloadAppUpdate(
   url: string, sha256?: string, fallbackUrl?: string
 ): Promise<{ ok: boolean; reason?: string; file?: string; bytes?: number }> {
+  // R3 · G-9：安装包实例不走应用内自更新（会破坏 Windows Installer 的文件校验）
+  if (isInstalledByMsi()) return { ok: false, reason: MSI_UPDATE_HINT };
   // 候选地址：主地址优先，备用地址兜底（github.com 不可达时用 API 端点）
   const candidates = [url, fallbackUrl].filter(Boolean) as string[];
   const trusted = candidates.filter((u) => isTrustedUrl(u));
@@ -456,6 +499,8 @@ export function completeSwap(staged: string, target: string): { ok: boolean; rea
 export async function installAppUpdate(
   file: string, sha256?: string
 ): Promise<{ ok: boolean; reason?: string; backup?: string }> {
+  // R3 · G-9：安装包实例不走应用内自更新
+  if (isInstalledByMsi()) return { ok: false, reason: MSI_UPDATE_HINT };
   if (!file || !fs.existsSync(file)) return { ok: false, reason: '更新包不存在' };
   if (!file.startsWith(path.join(userDataDir, 'updates'))) {
     return { ok: false, reason: '更新包不在受控目录内，拒绝安装' };

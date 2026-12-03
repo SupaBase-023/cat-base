@@ -51,7 +51,8 @@ import { ensureCoreEndpoints } from './endpoint-doctor';
 import { fetchQqOfficialInfo } from './qq-portable';
 import {
   checkAppUpdate, consumeStartupNotice, downloadAppUpdate, installAppUpdate,
-  readUpdateSource, writeUpdateSource, lastDownloadPath, relaunchApp
+  readUpdateSource, writeUpdateSource, lastDownloadPath, relaunchApp,
+  isInstalledByMsi, MSI_UPDATE_HINT
 } from './app-update';
 import { checkFrameworkRuntime, scanAppFrameworks } from './app-frameworks';
 import { connectBotToFramework } from './app-framework-connect';
@@ -911,6 +912,8 @@ export function registerIpc(): void {
   ipcMain.handle('update:install', (_e, file: string, sha256?: string) =>
     installAppUpdate(String(file ?? ''), sha256 ? String(sha256) : undefined));
   ipcMain.handle('update:consumeNotice', () => consumeStartupNotice());
+  /** R3 · G-9：本机是不是「安装包安装」的实例（决定能否用应用内自更新）。 */
+  ipcMain.handle('update:installedByMsi', () => ({ installedByMsi: isInstalledByMsi(), hint: MSI_UPDATE_HINT }));
   ipcMain.handle('update:lastDownload', () => lastDownloadPath());
   ipcMain.handle('update:restart', () => { relaunchApp(); return true; });
 

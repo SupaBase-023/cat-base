@@ -241,6 +241,7 @@ const api: ShellApi = {
   updateInstall: (file, sha256) => invoke('update:install', file, sha256),
   onUpdateProgress: (cb) => subscribe('update:progress', cb),
   updateConsumeNotice: () => invoke('update:consumeNotice'),
+  updateInstalledByMsi: () => invoke('update:installedByMsi'),
   updateLastDownload: () => invoke('update:lastDownload'),
   updateRestart: () => invoke('update:restart'),
   onUpdateNotice: (cb) => subscribe('update:notice', cb),

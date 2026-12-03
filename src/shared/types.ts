@@ -884,6 +884,9 @@ export interface ShellApi {
   webuiShortcuts(): Promise<Array<{ route: string; label: string }>>;
   /** 导出给外部 MCP 客户端用的配置文件。 */
   mcpExportClientConfig(): Promise<{ path: string; content: string }>;
+  /** R3 · G-9：本机是否安装包安装（决定自更新通道）。 */
+  updateInstalledByMsi(): Promise<{ installedByMsi: boolean; hint: string }>;
+
   /** R3 · G-1：凭据加密状态。 */
   secretStatus(): Promise<SecretStatus>;
 
