@@ -129,23 +129,56 @@
       WiX v3 **没有这个元素**（Product / Package / Wix 层放都会被拒，
       见 scripts/probe-wix-uninstall-seq.mjs 的实证）。
       卸载走的是同一个 InstallExecuteSequence，用 `REMOVE="ALL"` 条件区分。
+
+      **安装侧为什么必须加条件**：
+      全新安装时目标 exe 还不存在，QuitAppForInstall 会直接报 1721
+      （"此安装需要的程序不能运行"），GUI 安装会弹出报错框。
+      用 RegistrySearch 探测「本机是否已装过」，只在装过时才执行退出动作
+      —— 全新安装跳过，升级/覆盖安装才需要先关旧实例。
+
+      **为什么用 RegistrySearch 而不是 FileSearch**：
+      WiX v3 **已移除 FileSearch**（candle 报 "unexpected child element 'FileSearch'"，
+      所有父元素都不接受）。DirectorySearch 只能搜目录、搜不到文件；
+      RegistrySearch 在 Property 下合法（见 scripts/probe-wix-schema.mjs 实证）。
+      探测注册表安装标记比探测文件更准：它是 MSI 自己写的，
+      装过就一定在，不受文件被手动删除等边缘情况影响。
     -->
+    <Property Id="PREVIOUSINSTALL" Secure="yes">
+      <RegistrySearch Id="FindPreviousInstall" Root="HKLM" Key="Software\SnowCatQQ Desktop" Name="DisplayVersion" Type="raw" />
+    </Property>
+
     <CustomAction Id="QuitAppForInstall"
                   Directory="INSTALLFOLDER"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore"
                   ExeCommand="&quot;[INSTALLFOLDER]SnowCatQQ Desktop.exe&quot; quit-for-uninstall" />
+    <!--
+      卸载时关应用的动作：**必须立即（immediate）执行**，不能延迟。
+      延迟动作跑在 Windows Installer **服务会话**里，不是用户桌面会话 ——
+      它启动的 exe 拿不到用户实例的单实例锁，退出请求根本送不到主实例，
+      文件句柄也就没释放，MSI 删文件时撞上错误 32（文件正被另一进程使用），
+      只能把删除推迟到重启 → msiexec 返回 3010、机器被重启。
+      立即动作跑在发起安装的客户端进程会话（用户桌面会话）里，
+      这才能和真正在跑的那个实例对上话。
+    -->
     <CustomAction Id="QuitAppForUninstall"
                   Directory="INSTALLFOLDER"
-                  Execute="deferred"
-                  Impersonate="no"
+                  Execute="immediate"
                   Return="ignore"
                   ExeCommand="&quot;[INSTALLFOLDER]SnowCatQQ Desktop.exe&quot; quit-for-uninstall" />
 
     <InstallExecuteSequence>
-      <!-- 安装前：先关掉可能正在运行的旧实例 -->
-      <Custom Action="QuitAppForInstall" Before="InstallFiles">NOT Installed</Custom>
+      <!--
+        安装前：先关掉可能正在运行的旧实例。
+        三个条件缺一不可：
+          PREVIOUSINSTALL <> ""  装过才需要关旧实例（全新安装时 exe 还不存在，
+                                 直接跑会报 1721，GUI 安装会弹「程序包有问题」）
+          NOT REMOVE="ALL"       卸载时不要跑这个动作 ——
+                                 卸载序列里 RemoveFiles 已经排前面，
+                                 跑到这里 exe 已被删掉，同样报 1721
+      -->
+      <Custom Action="QuitAppForInstall" Before="InstallFiles">PREVIOUSINSTALL &lt;&gt; "" AND NOT REMOVE="ALL"</Custom>
       <!-- 卸载时：先关掉托盘常驻的实例，否则文件被占用删不掉 -->
       <Custom Action="QuitAppForUninstall" Before="RemoveFiles">REMOVE="ALL"</Custom>
     </InstallExecuteSequence>

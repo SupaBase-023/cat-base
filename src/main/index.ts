@@ -1,4 +1,7 @@
 import { app, BrowserWindow } from 'electron';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { initConfig, getBundle, setConfigChangeListener, isMigrated, markMigrated, migrateProfileBotIds, getActiveBotId, pinActiveBot } from './config';
 import { logInfo, logStore, logWarn } from './log-tail';
 import { onToast, onWebUI, onShortcut, onTotpRequired, onDiscovery, emitToast } from './events';
@@ -99,6 +102,7 @@ function bootstrap(): void {
     const args = Array.isArray(argv) ? argv : [];
     if (args.includes('quit-for-uninstall')) {
       logInfo('收到卸载退出请求，正在退出以释放文件');
+      publishPrimaryPid();
       quitForUninstall();
       return;
     }
@@ -410,16 +414,127 @@ function quitForUninstall(): void {
  * - **已有实例在跑** → 这份进程拿不到单实例锁，
  *   但它的 argv 会通过 `second-instance` 传给真正该退的实例 → 那边退出。
  * - **没有实例在跑** → 这份进程自己就是那个实例，直接清理退出。
+ *
+ * **已有实例时必须等它真的退出**：
+ * MSI 的自定义动作只等**这个**进程退出就往下走 RemoveFiles。
+ * 如果这里发完请求立刻退，主实例还占着文件，
+ * MSI 就会把文件推迟到重启时删除（msiexec 返回 3010 / 需要重启）——
+ * 实测踩坑：icudtl.dat 与 v8_context_snapshot.bin 被推迟删除。
+ * 所以这里轮询主实例是否已消失，等不到就一直等（最多 30s）。
  */
+const UNINSTALL_WAIT_TIMEOUT_MS = 30_000;
+
+/**
+ * 交接文件：主实例把自己的 PID 写进去，第二实例据此判断「主实例退干净了没有」。
+ *
+ * 路径放在 userData 下（卸载不会删用户数据）。
+ *
+ * **用完要删**：这个文件留在用户数据里会污染「卸载前后文件数比对」，
+ * 让验证脚本误判成用户数据被改动。第二实例确认主实例已死后负责清理。
+ */
+function primaryPidFile(): string {
+  return path.join(app.getPath('userData'), 'uninstall-primary.pid');
+}
+
+/** 主实例：把 PID 写进交接文件，告诉第二实例「我正在退」。 */
+function publishPrimaryPid(): void {
+  try {
+    fs.writeFileSync(primaryPidFile(), String(process.pid), 'utf8');
+  } catch {
+    /* 写不成就退回轮询进程数的方案 */
+  }
+}
+
+/** 删掉交接文件（用完即清，别留在用户数据里）。 */
+function removePrimaryPidFile(): void {
+  try {
+    fs.rmSync(primaryPidFile(), { force: true });
+  } catch {
+    /* 清不掉也不影响功能 */
+  }
+}
+
+/** 第二实例：读交接文件里主实例的 PID；读不到说明主实例还没开始退。 */
+function readPrimaryPid(): number | null {
+  try {
+    const raw = fs.readFileSync(primaryPidFile(), 'utf8').trim();
+    const pid = Number(raw);
+    return Number.isFinite(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 某个 PID 还活着吗。
+ *
+ * 用 tasklist 而不是 process.kill(pid, 0)：
+ * 后者在 Windows 上只对「本进程有权限操作的目标」有效，
+ * 跨会话 / 跨权限时不可靠 —— 而这里恰恰要判断的是另一个会话里的进程。
+ */
+function isPidAlive(pid: number): boolean {
+  try {
+    const out = execFileSync(
+      'tasklist.exe',
+      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+      { encoding: 'utf8', windowsHide: true, timeout: 10_000 }
+    ) as unknown as string;
+    return /"\d+"/.test(String(out)) && String(out).includes('","' + pid + '"');
+  } catch {
+    // 查不到就当作「还活着」：宁可多等，也不误判成「已释放」
+    return true;
+  }
+}
+
 function handleUninstallRequest(): void {
   if (!app.requestSingleInstanceLock()) {
-    // 已有实例：argv 会送到那边，这边直接退出
-    logInfo('已有实例在运行，已发送卸载退出请求');
-    app.quit();
+    // 已有实例：argv 会送到那边，这边等它退干净再退
+    logInfo('已有实例在运行，已发送卸载退出请求，等待其释放文件');
+    waitForPrimaryInstanceExit();
     return;
   }
   logInfo('收到卸载退出请求，正在退出以释放文件');
   quitForUninstall();
+}
+
+/**
+ * 等主实例退出后再退出本进程。
+ *
+ * 判据：主实例写下的 PID 消失（进程真的没了）。
+ * 拿到 PID 之前先按「同名进程数」兜底 ——
+ * 主实例写交接文件前，总有些别的信号能证明它还在。
+ *
+ * 为什么必须等：MSI 的自定义动作只等**这个**进程退出就往下走 RemoveFiles。
+ * 发完请求立刻退的话，主实例还占着文件，MSI 就会把文件推迟到重启时删除
+ * （msiexec 返回 3010）—— 实测踩坑：icudtl.dat 与 v8_context_snapshot.bin。
+ */
+function waitForPrimaryInstanceExit(): void {
+  const selfPid = process.pid;
+  const deadline = Date.now() + UNINSTALL_WAIT_TIMEOUT_MS;
+  const tick = (): void => {
+    const pid = readPrimaryPid();
+    // 主实例已经写下 PID 且该进程消失 → 它退干净了
+    if (pid !== null && pid !== selfPid && !isPidAlive(pid)) {
+      // Chromium 映射的 icudtl.dat / v8_context_snapshot.bin 的句柄
+      // 可能还没完全释放，MSI 紧接着删文件会撞上错误 32（文件正被另一进程使用），
+      // 于是把删除推迟到重启。再等一会儿让句柄彻底松开。
+      logInfo('主实例已退出，等待文件句柄释放…');
+      setTimeout(() => {
+        removePrimaryPidFile();
+        app.quit();
+      }, 2500);
+      return;
+    }
+    if (Date.now() >= deadline) {
+      // 超时也要退：文件占用由 MSI 报错兜底，总比 MSI 一直等着强
+      logWarn('等待主实例退出超时，本进程退出');
+      removePrimaryPidFile();
+      app.quit();
+      return;
+    }
+    setTimeout(tick, 500);
+  };
+  setTimeout(tick, 500);
 }
 
 if (process.argv.includes('quit-for-uninstall')) {

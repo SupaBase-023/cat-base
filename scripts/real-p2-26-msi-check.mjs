@@ -158,8 +158,15 @@ console.log('\n[5] 卸载流程');
   ok('它执行的是主程序的 quit-for-uninstall 开关',
     String(quit?.[3] ?? '').includes('quit-for-uninstall'), JSON.stringify(quit ?? null));
   const cType = Number(quit?.[1] ?? 0);
-  ok('延迟执行（Deferred，0x400）', (cType & 0x400) !== 0, `Type=${cType}`);
-  ok('以 SYSTEM 身份运行（NoImpersonate，0x800）', (cType & 0x800) !== 0, `Type=${cType}`);
+  // 卸载时关应用的动作**必须立即执行**，不能延迟：
+  // 延迟动作跑在 Windows Installer 服务会话里，不是用户桌面会话 ——
+  // 它启动的 exe 拿不到用户实例的单实例锁，退出请求送不到主实例，
+  // 文件句柄不释放 → MSI 删文件撞错误 32 → 推迟到重启（msiexec 3010/1641）。
+  // Type=98 = 0x62 = 0x2(EXE) + 0x20(在脚本里执行) + 0x40(在客户端进程里执行)：
+  // 即「EXE 型 + 立即执行 + 跑在发起安装的客户端进程会话」。
+  ok('立即执行（Immediate，不带 0x400 Deferred）', (cType & 0x400) === 0, `Type=${cType}`);
+  ok('跑在客户端进程会话（0x40 ClientProcess）', (cType & 0x40) !== 0, `Type=${cType}`);
+  ok('不是以 SYSTEM 身份运行（不带 0x800 NoImpersonate）', (cType & 0x800) === 0, `Type=${cType}`);
   ok('是 EXE 型动作（0x2）', (cType & 0x2) !== 0, `Type=${cType}`);
 }
 

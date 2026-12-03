@@ -150,17 +150,24 @@ Electron 运行时 70+ 个文件，locales 还有 50 多个语言包 —— 手�
 
 | 脚本 | 项数 | 内容 |
 |---|---|---|
-| `scripts/audit-p2-26-msi.mjs` | 58 | **静态**：WiX 源结构 / 打包链 / quit-for-uninstall 开关 / InstalledByMsi 隔离 / 版本号治理 |
-| `scripts/real-p2-26-msi-check.mjs` | 27 | **真机**：读**真实 MSI 数据库**（Windows Installer COM）|
+| `scripts/audit-p2-26-msi.mjs` | 60 | **静态**：WiX 源结构 / 打包链 / quit-for-uninstall 开关 / InstalledByMsi 隔离 / 版本号治理 |
+| `scripts/real-p2-26-msi-check.mjs` | 28 | **真机**：读**真实 MSI 数据库**（Windows Installer COM）|
+| `scripts/real-msi-install-check.ps1` | 26 | **真机**：真装 → 真跑 → 真卸 → 检查清理干净、用户数据还在 |
 
 真机脚本读的是最终产物的 MSI 数据库表（Property / Shortcut / Registry / File /
 CustomAction / Upgrade），验的是「装出来的东西对不对」；
 静态脚本验的是「为什么这么设计」—— 两者合起来才完整。
 
-**不真装一遍**是真机脚本的取舍：真装会写 Program Files + HKLM + 建快捷方式，
-污染开发机，且卸载流程本身还要人点确认。
+**真装真卸**由 `scripts/real-msi-install-check.ps1` 完成（需管理员权限，
+同目录 `.cmd` 会自动请求提权），最终 **26 PASS / 0 FAIL**。
+完整报告与本轮修掉的 5 个真实缺陷见 **`docs/G9-MSI真机验证.md`**。
 
-自动化总数 **1958 PASS / 0 FAIL**。
+自动化：**`npm test` 全量 563 PASS / 0 FAIL**（审计脚本），
+本节三个 MSI 脚本另有 **60 + 28 + 26** 项，全绿。
+
+> `scripts/real-*.mjs` 里有一部分硬编码指向旧构建目录
+> （`Q:\机器人\SnowCatQQ-Desktop-win-x64`），在当前机器上会因找不到模块而失败 ——
+> 那是既有的环境问题，与本轮改动无关。
 
 ### 真机脚本踩到的坑
 
@@ -180,6 +187,10 @@ CustomAction / Upgrade），验的是「装出来的东西对不对」；
   超出本次范围。中文表达保留在产品自身（设置 → 关于）。
 - **exe 自身的版本信息仍是 Electron 默认**。要改需要 `rcedit`（**原生模块**，
   违反项目「不引原生模块」约定）→ 不做；版本由 MSI 的 ProductVersion 表达。
-- **未做真机安装/卸载**（如上，污染开发机）。建议在一台干净虚拟机上验一遍：
-  装 → 跑起来 → 卸载 → 确认文件与注册表清干净、用户数据还在。
 - 备份链搬到独立目录只做了**新打包**部分；既有 48 个备份仍在原处（不删）。
+- **跨版本升级链（1.14.0 → 1.15.0）尚未真机验证**：当前只验了同版本覆盖安装与全新安装。
+  `MajorUpgrade` 的 `AllowSameVersionUpgrades` 允许同版本重装，
+  其「先关旧实例」走 `PREVIOUSINSTALL` 条件，已随本轮构建进 MSI，但未单独做真机回归。
+- 本机是 Windows 10 **Home** 版，无 Hyper-V / Sandbox / 第三方虚拟化软件，
+  **没有真正的干净虚拟机**。真机验证靠「安装前清空安装目录 / 注册表 / 待删队列」
+  近似干净环境（阶段 2 的「环境干净」检查项就是哨兵）。

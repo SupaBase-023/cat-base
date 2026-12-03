@@ -56,9 +56,17 @@ console.log('[1] WiX 源结构');
   // 卸载流程
   ok('有「卸载前关应用」的自定义动作', /QuitAppForUninstall/.test(wxs));
   ok('自定义动作执行主程序的 quit-for-uninstall 开关', /quit-for-uninstall/.test(wxs));
-  ok('自定义动作是延迟执行 + 不模拟用户', /Execute="deferred"/.test(wxs) && /Impersonate="no"/.test(wxs));
+  ok('安装侧动作是延迟执行 + 不模拟用户', /Id="QuitAppForInstall"[\s\S]{0,400}?Execute="deferred"/.test(wxs));
   ok('卸载时先于 RemoveFiles 执行', /Action="QuitAppForUninstall" Before="RemoveFiles"/.test(wxs));
   ok('安装时也先关掉旧实例', /Action="QuitAppForInstall" Before="InstallFiles"/.test(wxs));
+  // 卸载时关应用的动作**必须立即执行**：
+  // 延迟（deferred）动作跑在 Windows Installer 服务会话里，不是用户桌面会话 ——
+  // 它启动的 exe 拿不到用户实例的单实例锁，退出请求送不到主实例，
+  // 文件句柄不释放 → MSI 删文件撞错误 32 → 推迟到重启（msiexec 3010/1641）。
+  ok('卸载关应用的动作是立即执行（Execute="immediate"）',
+    /Id="QuitAppForUninstall"[\s\S]{0,400}?Execute="immediate"/.test(wxs));
+  ok('安装关旧实例的动作加了条件（PREVIOUSINSTALL + 非卸载）',
+    /Action="QuitAppForInstall" Before="InstallFiles">PREVIOUSINSTALL &lt;&gt; "" AND NOT REMOVE="ALL"/.test(wxs));
 
   // 结构规则（踩过的坑，别回退）—— 只查**实际用法**，不查注释里的说明文字
   ok('不用 WixQuietExec（WiX v3 的 NuGet 包不含 WixCA）',
