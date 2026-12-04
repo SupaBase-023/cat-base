@@ -213,6 +213,131 @@ const SIDEBAR_CLICK = `(() => {
   return 'clicked';
 })()`;
 
+/**
+ * 弹层测量（弹窗 / 弹出菜单 / 浮动按钮组）。
+ * 这些元素多为 position:fixed —— 主区越界检查（MEASURE）会跳过 fixed，
+ * 所以必须单独量：弹出后它自己越不越界、它内部的按钮够不够得着。
+ *
+ * 判据：
+ *  - 弹层本体水平方向必须在视口内（top>=0 允许贴边；垂直方向允许
+ *    「弹层高于视口但 .modal-body 自己纵向滚动」—— 这是合法形态，
+ *    要单独确认 body 真的 overflowY:auto）。
+ *  - 弹层内部所有可交互元素：水平必须可达；垂直要么在视口内，
+ *    要么在弹层内部的滚动容器里。
+ */
+const OVERLAY_MEASURE = `(() => {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  // 类选择器在前，保证同元素被标记成更具体的类名（dedupe 按首次命中计）
+  const SELS = ['.tool-menu-pop', '.profile-popover', '.drawer', '.modal', '.fab', '[role="menu"]', '[role="dialog"]'];
+  const hasScrollableAncestor = (el, stop) => {
+    for (let p = el.parentElement; p && p !== stop; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (/auto|scroll/.test(cs.overflowX)) return 'x';
+      if (/auto|scroll/.test(cs.overflowY)) return 'y';
+    }
+    return '';
+  };
+  const overlays = [];
+  const seen = new Set();
+  for (const sel of SELS) {
+    for (const el of document.querySelectorAll(sel)) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const panel = el;
+      const pr = panel.getBoundingClientRect();
+      // 面板内部的可交互元素可达性
+      const bad = [];
+      for (const c of panel.querySelectorAll('button, a, input, select, textarea, [role="button"]')) {
+        const ccs = getComputedStyle(c);
+        if (ccs.display === 'none' || ccs.visibility === 'hidden' || Number(ccs.opacity) === 0) continue;
+        const cr = c.getBoundingClientRect();
+        if (cr.width < 1 || cr.height < 1) continue;
+        const clipX = cr.left < -1 || cr.right > vw + 1;
+        const clipY = cr.top < -1 || cr.bottom > vh + 1;
+        if (!clipX && !clipY) continue;
+        const sc = hasScrollableAncestor(c, panel);
+        const okX = !clipX || sc === 'x';
+        const okY = !clipY || sc === 'y';
+        if (okX && okY) continue;
+        bad.push({
+          tag: c.tagName.toLowerCase(),
+          cls: String(c.className || '').split(' ')[0].slice(0, 30),
+          text: (c.textContent || '').trim().slice(0, 16),
+          left: Math.round(cr.left), right: Math.round(cr.right),
+          top: Math.round(cr.top), bottom: Math.round(cr.bottom)
+        });
+      }
+      // 面板自身横向溢出
+      const hOverflow = panel.scrollWidth - panel.clientWidth;
+      // 垂直超出时，body 是否自己滚（合法形态）
+      const body = panel.querySelector('.modal-body');
+      const bodyScrolls = body ? /auto|scroll/.test(getComputedStyle(body).overflowY) : false;
+      overlays.push({
+        sel,
+        cls: String(panel.className || '').split(' ')[0].slice(0, 30),
+        left: Math.round(pr.left), right: Math.round(pr.right),
+        top: Math.round(pr.top), bottom: Math.round(pr.bottom),
+        vw, vh, hOverflow, bodyScrolls, bad
+      });
+    }
+  }
+  return JSON.stringify({ vw, vh, overlays });
+})()`;
+
+/** 关闭当前打开的弹层：Escape + 点空白处，双保险。 */
+const CLOSE_OVERLAY = `(() => {
+  document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  return 'closed';
+})()`;
+
+/**
+ * 把有限动画跳到终态。
+ * 隐藏窗口下 Chromium 会节流渲染 —— CSS 入场动画（.scrim 的 fadeIn 等）
+ * 会停在 opacity:0，肉眼等不到。审计不关心过渡本身，只关心终态几何。
+ * 无限动画（livePulse 等）finish() 会抛，逐个 try/catch 跳过。
+ */
+const FINISH_ANIM = `(() => {
+  let n = 0;
+  for (const a of document.getAnimations()) {
+    try {
+      if (a.effect && a.effect.getTiming().iterations !== Infinity) { a.finish(); n++; }
+    } catch { /* 无限动画 / 不可完成，略过 */ }
+  }
+  return n;
+})()`;
+
+/** 点一个文本匹配的可见按钮（弹层触发器用）。 */
+function clickTrigger(cdp, { text, sel }) {
+  return cdp.eval(`(() => {
+    const sel = ${JSON.stringify(sel)};
+    const text = ${JSON.stringify(text)};
+    let el = null;
+    if (sel) {
+      el = [...document.querySelectorAll(sel)].find((b) => {
+        const cs = getComputedStyle(b);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      });
+    }
+    if (!el && text) {
+      el = [...document.querySelectorAll('button, [role="button"], [role="menuitem"]')].find((b) => {
+        const cs = getComputedStyle(b);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        return (b.textContent || '').includes(text);
+      });
+    }
+    if (!el) return 'no trigger';
+    el.click();
+    return 'clicked';
+  })()`);
+}
+
 async function main() {
   console.log('\n=== UI 布局真机审计 ===\n');
 
@@ -233,7 +358,15 @@ async function main() {
   delete env.ELECTRON_RUN_AS_NODE;
 
   console.log(`  启动 Electron（调试端口 ${port}）…`);
-  const child = spawn(electron, [ROOT, `--remote-debugging-port=${port}`], {
+  const child = spawn(electron, [
+    ROOT,
+    `--remote-debugging-port=${port}`,
+    // 用户可能正在用别的窗口：不给遮挡/后台节流任何机会，否则渲染会被冻住，
+    // DOM 迟迟不就绪、CSS 动画停在第一帧、截图挂起 —— 全是环境噪音不是产品问题
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding'
+  ], {
     cwd: ROOT,
     env,
     stdio: 'ignore',
@@ -335,29 +468,207 @@ async function main() {
       before.collapsed === true && afterKb.collapsed === false,
       `按前 collapsed=${before.collapsed} → 按后 collapsed=${afterKb.collapsed}`);
 
-    /* ---------------- 4. 截图（可选） ---------------- */
+    /* ---------------- 4. 弹窗 / 弹出菜单 / 浮动按钮组逐个打开量坐标 ---------------- */
+    console.log('\n[4] 弹窗 / 弹出菜单 / 浮动按钮组');
+    // 只挑「点开是安全的」触发器 —— 会触发安装/删除/发消息的一律不进这份清单。
+    // 已核实的实挂情况（探针 scripts/probe-overlay-dom.mjs）：
+    //  - .fab：styles.css 有定义、TSX 无引用 → 条件断言（出现就量，没出现记说明）
+    //  - ProfileMenu：components/TitleBar.tsx 是未接线组件 → 条件断言
+    //  - Drawer（实例详情）：依赖已有 Bot 数据 → 条件断言
+    const OVERLAY_CASES = [
+      {
+        name: '实例工具菜单',
+        route: 'bots',
+        open: { sel: '.main .tool-menu button[aria-haspopup="menu"]' },
+        expect: '.tool-menu-pop'
+      },
+      {
+        name: '远端「添加 SSH」表单弹窗',
+        route: 'remote',
+        open: { text: '添加 SSH' },
+        expect: '.modal'
+      },
+      {
+        name: '「重新打开引导」弹窗',
+        route: 'settings',
+        // 先切到「引导」标签页，再点重开按钮（面板里的按钮文本是「重新打开」）
+        pre: async () => {
+          await clickTrigger(cdp, { text: '引导' });
+          await sleep(450);
+        },
+        open: { text: '重新打开' },
+        expect: '[role="dialog"]',
+        // 引导弹窗没有 Escape / 遮罩关闭（onClose 只在 完成/跳过 按钮上，
+        // 点它们会改真实引导状态）—— 用重载复位，跳过「关闭后消失」断言
+        noCloseCheck: true
+      },
+      {
+        // 「新建 Bot」不是弹窗，是整页配置页（config-title）。它不在 NAV 路由里，
+        // 第 [1] 节的常规路由扫描覆盖不到 —— 在这里按窄屏可达性单测一次。
+        name: '「新建 Bot」整页配置（窄屏可达）',
+        route: 'bots',
+        kind: 'page',
+        open: { text: '新建 Bot' }
+      }
+    ];
+    for (const w of [760, 1024]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: w, height: 800, deviceScaleFactor: 1, mobile: false
+      });
+      for (const c of OVERLAY_CASES) {
+        await cdp.eval(`localStorage.setItem('nb.route', ${JSON.stringify(c.route)})`);
+        await cdp.send('Page.reload', { ignoreCache: false });
+        await sleep(1300);
+        if (c.pre) await c.pre();
+        const opened = await clickTrigger(cdp, c.open);
+        await sleep(500);
+        await cdp.eval(FINISH_ANIM);
+        if (c.kind === 'page') {
+          // 整页型：断言目标页面出现且其可交互元素在窄屏下不越界。
+          // 窄屏下 PageHead 会换行、首帧渲染偏慢 —— 触发点击重试几次。
+          let titleOk = false;
+          for (let t = 0; t < 3 && !titleOk; t++) {
+            if (t > 0) { await clickTrigger(cdp, c.open); await sleep(700); }
+            await cdp.eval(FINISH_ANIM);
+            titleOk = await cdp.eval(
+              `!![...document.querySelectorAll('.config-title')].find((e) => (e.textContent||'').includes('新建 Bot 配置'))`);
+          }
+          const pg = JSON.parse(await cdp.eval(MEASURE));
+          ok(`@${w}px ${c.name} 能进入`, titleOk, `config-title 是否出现=${titleOk}`);
+          ok(`@${w}px ${c.name} 页面内无按钮被裁掉`, pg.clipped.length === 0,
+            pg.clipped.length ? pg.clipped.slice(0, 4).map((b) =>
+              `${b.tag}.${b.cls}「${b.text}」right=${b.right}>${b.vw}`).join(' | ') : '全部在视口内');
+          ok(`@${w}px ${c.name} 页面无需横向滚动才可见的按钮`, pg.scrollable.length === 0,
+            pg.scrollable.length ? pg.scrollable.slice(0, 4).map((b) => `${b.tag}.${b.cls}「${b.text}」`).join(' | ') : '无');
+          // 复位回列表页
+          await cdp.eval(`localStorage.setItem('nb.route', ${JSON.stringify(c.route)})`);
+          await cdp.send('Page.reload', { ignoreCache: false });
+          await sleep(900);
+          continue;
+        }
+        let m = JSON.parse(await cdp.eval(OVERLAY_MEASURE));
+        if (!m.overlays.find((o) => o.sel === c.expect)) {
+          // 没看到目标 —— 再给一次机会（渲染/动画可能偏慢），并 dump 诊断
+          await sleep(900);
+          await cdp.eval(FINISH_ANIM);
+          m = JSON.parse(await cdp.eval(OVERLAY_MEASURE));
+        }
+        const target = m.overlays.find((o) => o.sel === c.expect);
+        if (!target) {
+          const dump = await cdp.eval(`JSON.stringify(
+            [...document.querySelectorAll('.modal,.scrim,.modal-overlay,.tool-menu-pop,[role="menu"],.drawer')]
+              .map((e) => { const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
+                return { cls: e.className.toString().slice(0, 26), dis: cs.display, op: cs.opacity,
+                  vis: cs.visibility, w: Math.round(r.width), h: Math.round(r.height) }; }))`);
+          ok(`@${w}px ${c.name} 能打开`, false,
+            `open=${opened}，未见 ${c.expect}；候选元素：${dump}`);
+          await cdp.eval(CLOSE_OVERLAY);
+          await sleep(350);
+          continue;
+        }
+        // 1) 面板水平方向必须在视口内（弹出菜单贴右缘是合法的，但越出不行）
+        const fitsX = target.left >= -1 && target.right <= target.vw + 1;
+        ok(`@${w}px ${c.name} 面板水平方向在视口内`, fitsX,
+          `left=${target.left} right=${target.right} vw=${target.vw}`);
+        // 2) 面板垂直方向：要么完整可见，要么 body 自己纵向滚动
+        const fitsY = (target.top >= -1 && target.bottom <= target.vh + 1) || target.bodyScrolls;
+        ok(`@${w}px ${c.name} 面板垂直方向可达（自身完整或 body 纵向滚动）`, fitsY,
+          `top=${target.top} bottom=${target.bottom} vh=${target.vh} bodyScrolls=${target.bodyScrolls}`);
+        // 3) 面板内部无横向溢出
+        ok(`@${w}px ${c.name} 面板内部无横向溢出`, target.hOverflow <= 1,
+          `溢出 ${target.hOverflow}px`);
+        // 4) 面板内部的可交互元素都可够到
+        ok(`@${w}px ${c.name} 内部按钮全部可点`, target.bad.length === 0,
+          target.bad.length ? target.bad.slice(0, 4).map((b) =>
+            `${b.tag}.${b.cls}「${b.text}」L${b.left}/R${b.right}/T${b.top}/B${b.bottom}`).join(' | ') : '全部在视口内');
+        // 5) 关闭方式：引导弹窗没有 Escape / 遮罩关闭，onClose 只在 完成/跳过 按钮上。
+        //    审计走「跳过」这条真实用户路径收尾 —— 它同时把 reopen 造成的
+        //    skipped=false 恢复回去（reopen 会持久化改真实引导状态，必须还原）。
+        if (c.noCloseCheck) {
+          const skipRes = await cdp.eval(`window.shellApi ? 'skip可用' : '无shellApi'`).catch(() => 'eval失败');
+          if (skipRes === 'skip可用') {
+            await cdp.eval(`void window.shellApi.onboardingSkip()`);
+            await sleep(500);
+          }
+          await cdp.send('Page.reload', { ignoreCache: false });
+          await sleep(900);
+          const after = JSON.parse(await cdp.eval(OVERLAY_MEASURE));
+          const gone = !after.overlays.some((o) => o.sel === c.expect);
+          ok(`@${w}px ${c.name} 跳过收尾后弹层消失（引导状态已还原为 skipped）`, gone,
+            `skip=${skipRes}，弹层残留：${after.overlays.map((o) => o.sel).join(', ') || '无'}`);
+          continue;
+        }
+        await cdp.eval(CLOSE_OVERLAY);
+        await sleep(400);
+        const after = JSON.parse(await cdp.eval(OVERLAY_MEASURE));
+        const gone = !after.overlays.some((o) => o.sel === c.expect);
+        ok(`@${w}px ${c.name} 关闭后弹层消失`, gone,
+          `关闭后仍可见：${after.overlays.map((o) => o.sel).join(', ') || '无'}`);
+      }
+      // 条件弹层：出现了就必须在视口内，没出现记说明（不是 FAIL —— 是未接线的预留）
+      const cond = JSON.parse(await cdp.eval(OVERLAY_MEASURE));
+      for (const c of [
+        { sel: '.fab', label: '浮动按钮组（fab）', note: 'styles.css 有定义、TSX 无引用，属预留样式' },
+        { sel: '.drawer', label: '实例详情抽屉（drawer）', note: '依赖已有 Bot 档案，空列表下无法打开' },
+        { sel: '.profile-popover', label: 'Profile 弹出菜单', note: 'components/TitleBar.tsx 与 ProfileMenu 为未接线组件，实挂 TitleBar（ui.tsx）无此入口' }
+      ]) {
+        const it = cond.overlays.find((o) => o.sel === c.sel);
+        if (it) {
+          ok(`@${w}px ${c.label} 在视口内`,
+            it.left >= -1 && it.right <= it.vw + 1 && it.top >= -1 && it.bottom <= it.vh + 1,
+            `L${it.left}/R${it.right}/T${it.top}/B${it.bottom}`);
+        } else {
+          ok(`@${w}px ${c.label} 未挂载`, true, c.note);
+        }
+      }
+    }
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+
+    /* ---------------- 5. 截图（可选） ---------------- */
     if (SHOT_DIR) {
-      console.log('\n[4] 截图');
+      console.log('\n[5] 截图');
       const shots = [
         { name: 'overview-760', route: 'overview', w: 760, collapsed: false },
         { name: 'overview-1600', route: 'overview', w: 1600, collapsed: false },
         { name: 'sidebar-collapsed-760', route: 'overview', w: 760, collapsed: true },
         { name: 'settings-760', route: 'settings', w: 760, collapsed: false },
-        { name: 'bots-760', route: 'bots', w: 760, collapsed: false }
+        { name: 'bots-760', route: 'bots', w: 760, collapsed: false },
+        { name: 'bots-tool-menu-760', route: 'bots', w: 760, collapsed: false, openToolMenu: true },
+        { name: 'remote-ssh-modal-760', route: 'remote', w: 760, collapsed: false, openSsh: true }
       ];
       for (const s of shots) {
         await cdp.eval(`localStorage.setItem('nb.route', ${JSON.stringify(s.route)})`);
         await cdp.eval(`localStorage.setItem('nb.sidebar', '${s.collapsed ? '1' : '0'}')`);
         await cdp.send('Page.reload', { ignoreCache: false });
         await sleep(1400);
+        if (s.openToolMenu) {
+          await clickTrigger(cdp, { sel: '.main .tool-menu button[aria-haspopup="menu"]' });
+          await sleep(400);
+        }
+        if (s.openSsh) {
+          await clickTrigger(cdp, { text: '添加 SSH' });
+          await sleep(500);
+        }
         await cdp.send('Emulation.setDeviceMetricsOverride', {
           width: s.w, height: 800, deviceScaleFactor: 1, mobile: false
         });
         await sleep(400);
-        const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        let data = '';
+        for (let t = 0; t < 3 && !data; t++) {
+          try {
+            // 窗口被其他应用遮挡时 Chromium 会节流渲染（截图会挂起）—— 先带到前台。
+            // 注意 fromSurface 必须用默认的 compositor 表面：窗口表面（fromSurface:false）
+            // 在窗口被遮挡时只会采到黑帧。
+            await cdp.send('Page.bringToFront');
+            await sleep(150);
+            data = (await cdp.send('Page.captureScreenshot', { format: 'png' })).data;
+          } catch (e) { console.log(`    截图第 ${t + 1} 次超时，重试…`); await sleep(800); }
+        }
+        if (!data) { console.log(`    截图失败（隐藏窗口下采集可能被节流），跳过 ${s.name} —— 不影响几何断言`); continue; }
         const file = path.join(SHOT_DIR, `${s.name}.png`);
         fs.writeFileSync(file, Buffer.from(data, 'base64'));
         console.log(`  已保存 ${file}`);
+        await cdp.eval(CLOSE_OVERLAY);
       }
       await cdp.send('Emulation.clearDeviceMetricsOverride');
       await cdp.eval(`localStorage.setItem('nb.sidebar', '0')`);

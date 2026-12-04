@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
@@ -67,11 +67,13 @@ console.log('\n[B] 用真实 bash 校验脚本语法');
   const file = path.join(tmp, 'nb-watch.sh');
   fs.writeFileSync(file, w.buildWatchScript(tmp), 'utf8');
 
-  // 优先用 Git 自带的 bash（Windows 自带的 bash.exe 是 WSL 的，路径翻译会炸）
+  // 优先用 Git 自带的 bash（Windows 自带的 bash.exe 是 WSL 的，路径翻译会炸）。
+  // 注意选 usr/bin 直连的那个：bin/bash.exe 只是包装器，kill 它杀不到真正的
+  // 脚本子进程，会孤儿化成无限循环拖垮机器（真实踩过）。
   let bashPath = '';
   for (const p of [
-    'C:/Program Files/Git/bin/bash.exe',
     'C:/Program Files/Git/usr/bin/bash.exe',
+    'C:/Program Files/Git/bin/bash.exe',
     '/bin/bash'
   ]) {
     if (!fs.existsSync(p)) continue;
@@ -99,8 +101,30 @@ console.log('\n[B] 用真实 bash 校验脚本语法');
       dir: tmp, check: 'process', match: 'zzz-no-such-proc-zzz-9c1f', interval: 5
     }), 'utf8');
     try {
-      execFileSync(bashPath, ['-c', `cd "${tmp}" && timeout 4 bash nb-watch.sh || true`], { stdio: 'pipe' });
-    } catch { /* timeout 结束属正常 */ }
+      // 高负载下 bash 启动 + 首轮探测可能超过几秒（固定 timeout 曾偶发赶不上首轮落盘）。
+      // 轮询直到「状态文件 + 状态变化日志」都出现（B2/B3 的判据）再收工 ——
+      // 只等状态文件会恰好杀在日志行之前（真实踩过）。
+      // 直接以脚本为子进程（cwd 方式）—— 不要用 `bash -c "cd … && bash nb-watch.sh"`：
+      // 那样 kill 只杀外层，脚本子进程会被孤儿化成无限循环，越积越多拖垮机器（真实踩过）
+      const stateFile = path.join(tmp, 'nb-watch.state');
+      const logFile2 = path.join(tmp, 'nb-watch.log');
+      const child2 = spawn(bashPath, ['nb-watch.sh'], { cwd: tmp, stdio: 'pipe' });
+      const deadline = Date.now() + 15000;
+      await new Promise((done) => {
+        const poll = setInterval(() => {
+          const done2 = fs.existsSync(stateFile)
+            && fs.existsSync(logFile2)
+            && fs.readFileSync(logFile2, 'utf8').includes('状态变化');
+          if (done2 || Date.now() > deadline) {
+            clearInterval(poll);
+            // 杀整棵进程树（bash 包装器链条），不留孤儿
+            try { execFileSync('taskkill', ['/PID', String(child2.pid), '/T', '/F'], { stdio: 'pipe' }); } catch { /* 已退出 */ }
+            done();
+          }
+        }, 200);
+      });
+      await sleep(300);
+    } catch { /* 脚本被杀属正常 */ }
     const stateFile = path.join(tmp, 'nb-watch.state');
     const state = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8').trim() : '(没有状态文件)';
     check('B2 脚本真跑一轮后判定为 DOWN（进程不存在）', state === 'DOWN', `实际 ${state}`);
